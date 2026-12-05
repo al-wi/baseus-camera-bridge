@@ -81,7 +81,7 @@ Other applications can use this API directly instead of the integration.
 ## Controls
 
 The seven controls (security mode, camera on/off, motion detection, motion
-sensitivity, status light, night vision, alarm voice) are applied over **Baseus's
+sensitivity, status light, night vision, alarm voice, spotlight) are applied over **Baseus's
 MQTT broker** — the same transport the Baseus app uses. This is not the local P2P
 protocol: the HomeStation acknowledges the local write commands and then ignores
 them, which is measured and documented in

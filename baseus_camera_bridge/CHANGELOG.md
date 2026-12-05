@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1
+
+* **Spotlight.** The camera's live-view spotlight is a `switch` now:
+  `AppAction`/`VisualSwitch`, `vision_state` 5 = on, 6 = off, brightness 50
+  (what the app sends). It is the first control that is not an `AppControl`, so
+  the service also resolves `AppActionReply` by `seq`. Entities: one `switch`
+  per camera. The switch reports off until the device first confirms, because
+  the cloud device info does not carry `vision_state`.
+* The bridge container image is unchanged apart from this release, so upgrading
+  the integration and the app together is the whole step.
 ## 0.3.0
 
 * **Motion events.** The device reports motion as a `DeviceNotify` with

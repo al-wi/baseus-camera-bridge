@@ -88,6 +88,18 @@ def envelope(sn: str, payload: dict, seq: int,
     return {"method": METHOD, "expands": expands, "payload": payload, "seq": str(seq)}
 
 
+def action_envelope(action_id: str, sn: str, payload: dict, seq: int,
+                    timeout_ms: int = DEFAULT_TIMEOUT_MS,
+                    product_id: str = "") -> dict:
+    """One AppAction message (the spotlight switch uses this, not AppControl)."""
+    expands: dict = {"sn": sn}
+    if product_id:
+        expands["productId"] = product_id
+    expands["expire"] = int(time.time() * 1000) + timeout_ms
+    return {"method": "AppAction", "actionId": action_id, "expands": expands,
+            "payload": payload, "seq": str(seq)}
+
+
 def wake_envelope(sn: str, product_id: str, wake_key: str, seq: int,
                   mode: int = 1) -> dict:
     """WatchDevice: wake a sleeping (battery) camera before talking to it."""
@@ -150,6 +162,15 @@ class BaseusMqtt:
             seq = self.next_seq()
         body = envelope(sn, payload, seq, product_id=product_id, wake_key=wake_key)
         self.publish_body(body)
+        return seq
+
+    def publish_action(self, action_id: str, sn: str, payload: dict,
+                       product_id: str = "", seq: int | None = None) -> int:
+        """Publish one AppAction message; returns its sequence number."""
+        if seq is None:
+            seq = self.next_seq()
+        self.publish_body(action_envelope(action_id, sn, payload, seq,
+                                         product_id=product_id))
         return seq
 
     def publish_wake(self, sn: str, product_id: str, wake_key: str,

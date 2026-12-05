@@ -22,12 +22,15 @@ STATE = {
 }
 
 
-def test_registry_covers_the_seven_verified_controls():
+def test_registry_covers_the_verified_controls():
     assert [s.key for s in CONTROLS] == [
         "security_mode", "camera_on", "motion_detection", "motion_sensitivity",
-        "status_led", "night_vision", "siren",
+        "status_led", "night_vision", "siren", "spotlight",
     ]
     assert all(s.level == "camera" for s in CONTROLS)
+
+
+SPOTLIGHT_STATE = {**STATE, "vision_state": 5}
 
 
 @pytest.mark.parametrize(("key", "state_value"), [
@@ -106,3 +109,22 @@ def test_number_bounds_come_from_the_device():
     spec: ControlSpec = spec_for("motion_sensitivity")
     assert (spec.min, spec.max, spec.step) == (0, 100, 1)
     assert spec.normalize(78) == 78
+
+
+# --- spotlight: AppAction/VisualSwitch, 5 = on, 6 = off --------------------
+def test_spotlight_is_an_app_action_with_brightness():
+    spec = spec_for("spotlight")
+    assert spec.action_id == "VisualSwitch"
+    assert spec.payload(True, STATE) == {"vision_state": 5, "spotlight_bri": 50}
+    assert spec.payload(False, SPOTLIGHT_STATE) == {"vision_state": 6,
+                                                    "spotlight_bri": 50}
+
+
+def test_spotlight_reads_vision_state():
+    assert spec_for("spotlight").parse(SPOTLIGHT_STATE) is True
+    assert spec_for("spotlight").parse(STATE) is None      # not reported yet
+    assert spec_for("spotlight").parse({"vision_state": 9}) is None
+
+
+def test_spotlight_defaults_to_off_before_the_device_reports():
+    assert spec_for("spotlight").default is False

@@ -7,7 +7,7 @@ The app talks to the HomeStation/camera over the local P2P protocol, decrypts
 the live stream, and republishes it as **RTSP / WebRTC / HLS** through MediaMTX.
 It also runs a small local HTTP API that exposes the device controls the Baseus
 app itself uses (security mode, camera on/off, motion detection, motion
-sensitivity, status LED, night vision, siren).
+sensitivity, status LED, night vision, siren, spotlight).
 
 The integration turns all of that into native Home Assistant entities and is
 auto-discovered by Supervisor.
@@ -32,7 +32,7 @@ Live view fixes over earlier bridges:
 * `-use_wallclock_as_timestamps 1` + `-fflags +genpts` for ffmpeg.
 
 Controls — security mode, camera on/off, motion detection, motion sensitivity,
-status light, night vision and the alarm voice — go over **Baseus's MQTT broker**,
+status light, night vision, the alarm voice and the spotlight — go over **Baseus's MQTT broker**,
 which is the transport the Baseus app itself uses; the local P2P write commands
 are acknowledged and then ignored by the HomeStation (measured, see
 [docs/PROTOCOL.md](docs/PROTOCOL.md)). Controls therefore need the Baseus cloud,

@@ -37,12 +37,17 @@ class ControlSpec:
     min: int | None = None             # number
     max: int | None = None             # number
     step: int = 1                      # number
+    on_value: int = 1                  # switch: the device value for "on"
+    off_value: int = 0                 # switch: the device value for "off"
+    action_id: str = ""                # send as AppAction with this id
+    extra: tuple[tuple[str, int], ...] = ()  # fixed fields the device needs too
+    default: bool | int | str | None = None  # value before the device reports one
 
     # --- values ---
     def normalize(self, value) -> int:
         """API value -> the number the device expects."""
         if self.platform in ("switch", "siren"):
-            return 1 if value else 0
+            return self.on_value if value else self.off_value
         if self.platform == "number":
             return int(value)
         return self.option_values[self.options.index(str(value))]
@@ -52,7 +57,11 @@ class ControlSpec:
         if raw is None:
             return None
         if self.platform in ("switch", "siren"):
-            return bool(raw)
+            if raw == self.on_value:
+                return True
+            if raw == self.off_value:
+                return False
+            return None
         if self.platform == "number":
             try:
                 return int(raw)
@@ -93,7 +102,7 @@ class ControlSpec:
         """Build the AppControl payload, keeping sibling fields of the object."""
         device_value = self.normalize(value)
         if len(self.path) == 1:
-            return {self.path[0]: device_value}
+            return {**dict(self.extra), self.path[0]: device_value}
         head, field = self.path[0], self.path[-1]
         obj = dict(state.get(head) or {})
         obj[field] = device_value
@@ -126,6 +135,13 @@ CONTROLS: tuple[ControlSpec, ...] = (
         option_values=(0, 1, 2),
     ),
     ControlSpec("siren", "camera", "switch", ("alert_voice",)),
+    # The app's live-view spotlight button: AppAction/VisualSwitch, 5 = on,
+    # 6 = off, and it always sends a brightness with it.
+    ControlSpec(
+        "spotlight", "camera", "switch", ("vision_state",),
+        on_value=5, off_value=6, action_id="VisualSwitch",
+        extra=(("spotlight_bri", 50),), default=False,
+    ),
 )
 
 

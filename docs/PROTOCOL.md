@@ -109,6 +109,7 @@ fields preserved.
 | `status_led` | `switch` | `{"light_status": 0\|1}` | bool | reply echoes `light_status` |
 | `night_vision` | `select` | `{"NightVisionMode": n}` | `0` B&W, `1` spotlight, `2` off | reply echoes `NightVisionMode` |
 | `siren` | `switch` | `{"alert_voice": 0\|1}` | bool | reply echoes `alert_voice` |
+| `spotlight` | `switch` | `{"vision_state": 5\|6, "spotlight_bri": 50}` | bool | reply echoes `vision_state` |
 
 Notes and evidence:
 
@@ -125,6 +126,20 @@ Notes and evidence:
   (`LiveViewModel.y()` → `sendAppControl(expands, 90005, {"alert_voice": i})`).
   Its *audible* effect was not triggered (no consent); the write/read-back pair
   was verified.
+* `spotlight` is the only control that is **not** an `AppControl`: the app's
+  live-view button sends `AppAction` / `actionId: "VisualSwitch"` / msgType
+  `90004` with `{"vision_state": z ? 5 : 6, "spotlight_bri": 50}`
+  (`C0597k0.java:147`). `5` = on, `6` = off; the app's only live sender
+  hardcodes `spotlight_bri: 50` (`XmMqttManager.sendVisualSwitch` is dead code).
+  The captured reply still reported `spotlight_bri: 80` — the device answers
+  with **its own stored brightness**, not an echo — so the read-back only
+  checks `vision_state` and toggling from HA leaves the camera's brightness
+  alone. The reply is an `AppActionReply`, which the service correlates by
+  `seq` like any control reply. The app's brightness slider uses a separate
+  `AppControl` path (`sendVision` → `{"vision": {spotlight_bri, vision_state}}`)
+  that is not shipped. Unlike every other control, `vision_state` is absent
+  from the cloud `child_info`, so the switch starts as off until the device
+  reports or a write is confirmed.
 * Wake behaviour: after a few minutes idle a battery camera stops answering. The
   service sends `WatchDevice` first and waits up to 6 s; without it a write gets
   no reply at all. A write is only re-woken when the device has been quiet for

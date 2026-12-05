@@ -103,7 +103,7 @@ async def test_state_requires_a_token(aiohttp_client, runtime):
     assert [c["slug"] for c in body["cameras"]] == ["front-door"]
     assert [s["key"] for s in body["control_specs"]] == [
         "security_mode", "camera_on", "motion_detection", "motion_sensitivity",
-        "status_led", "night_vision", "siren",
+        "status_led", "night_vision", "siren", "spotlight",
     ]
     assert body["stations"][0]["control_session"] == "connected"
 

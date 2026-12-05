@@ -55,6 +55,7 @@ class FakeClient:
         self.code = code
         self.msg = msg
         self.published: list[dict] = []
+        self.actions: list[dict] = []
         self.wakes: list[dict] = []
         self.connected = asyncio.Event()
         self.connected.set()
@@ -71,6 +72,19 @@ class FakeClient:
             body = {
                 "method": "AppControlReply", "seq": str(seq), "result": self.result,
                 "code": self.code, "msg": self.msg,
+                "payload": payload if self.applied is None else self.applied,
+                "expands": {"sn": sn},
+            }
+            self.loop.call_soon_threadsafe(self.service._on_message, body)
+        return seq
+
+    def publish_action(self, action_id, sn, payload, product_id="", seq=None):
+        self.actions.append({"action_id": action_id, "sn": sn,
+                             "payload": payload, "seq": seq})
+        if self.reply:
+            body = {
+                "method": "AppActionReply", "actionId": action_id, "seq": str(seq),
+                "result": True, "code": 0, "msg": "success",
                 "payload": payload if self.applied is None else self.applied,
                 "expands": {"sn": sn},
             }
@@ -245,7 +259,8 @@ def test_seed_fills_a_new_device_from_the_cloud(service):
                    p2p_password="pw", channel=1, camera_sn="CAM2", station_sn="BASE",
                    info={"camera_on": 1, "NightVisionMode": 2})
     service.seed([STATION], [CAMERA, other])
-    assert service.controls(other) == {"camera_on": True, "night_vision": "turn_off"}
+    assert service.controls(other) == {"camera_on": True, "night_vision": "turn_off",
+                                       "spotlight": False}
 
 
 def test_state_reports_the_link(service):
@@ -319,3 +334,38 @@ async def test_motion_event_without_a_url_still_records_time(service, monkeypatc
     event = service.last_event(CAMERA)
     assert event["at"] == 1796507104.677
     assert event["has_image"] is False
+
+
+# --- spotlight goes out as an AppAction ------------------------------------
+async def test_spotlight_switch_uses_the_app_action(service, monkeypatch):
+    client = attach(service, monkeypatch)
+    assert await service.set(CAMERA, spec_for("spotlight"), True) is True
+    assert client.actions == [{
+        "action_id": "VisualSwitch", "sn": "CAM1",
+        "payload": {"vision_state": 5, "spotlight_bri": 50}, "seq": 1,
+    }]
+    assert client.published == []
+    assert service.controls(CAMERA)["spotlight"] is True
+
+
+async def test_spotlight_appears_before_the_device_reports(service):
+    assert service.controls(CAMERA)["spotlight"] is False
+
+
+async def test_action_reply_is_correlated_by_seq(service, monkeypatch):
+    attach(service, monkeypatch, applied={"vision_state": 6, "spotlight_bri": 50,
+                                          "result": 0})
+    assert await service.set(CAMERA, spec_for("spotlight"), False) is False
+
+
+def test_action_envelope_matches_the_app():
+    from baseus_bridge.mqtt import action_envelope
+
+    body = action_envelope("VisualSwitch", "SN1",
+                           {"vision_state": 5, "spotlight_bri": 50}, 9,
+                           product_id="P1")
+    assert body["method"] == "AppAction"
+    assert body["actionId"] == "VisualSwitch"
+    assert body["payload"] == {"vision_state": 5, "spotlight_bri": 50}
+    assert body["seq"] == "9"
+    assert body["expands"]["productId"] == "P1"

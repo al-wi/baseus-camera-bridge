@@ -128,6 +128,8 @@ class ControlService:
         out = {}
         for spec in CONTROLS:
             value = spec.parse(state)
+            if value is None:
+                value = spec.default
             if value is not None:
                 out[spec.key] = value
         return out
@@ -144,7 +146,7 @@ class ControlService:
             event = self._events.get(sn)
             if event is not None:
                 event.set()
-        if method == "AppControlReply":
+        if method in ("AppControlReply", "AppActionReply"):
             self._resolve_reply(body)
             return
         if method != "DeviceNotify":
@@ -226,7 +228,7 @@ class ControlService:
         state = self.device_state(camera)
         payload = spec.payload(value, state)
         async with self._lock:
-            reply = await self._request(camera, payload)
+            reply = await self._request(camera, payload, spec.action_id)
         result = reply.get("result", True)
         if result is False:
             raise ControlNotApplied(
@@ -247,16 +249,22 @@ class ControlService:
         log.info("set %s=%s on %s", spec.key, wanted, camera.slug)
         return spec.denormalize(wanted)
 
-    async def _request(self, camera: Camera, payload: dict) -> dict:
+    async def _request(self, camera: Camera, payload: dict,
+                       action_id: str = "") -> dict:
         client = self._require_client()
         await self._wake(camera)
         seq = client.next_seq()
         future: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending[seq] = future
         try:
-            await asyncio.to_thread(
-                client.publish_control, camera.camera_sn, payload,
-                camera.product_id, "", seq)
+            if action_id:
+                await asyncio.to_thread(
+                    client.publish_action, action_id, camera.camera_sn, payload,
+                    camera.product_id, seq)
+            else:
+                await asyncio.to_thread(
+                    client.publish_control, camera.camera_sn, payload,
+                    camera.product_id, "", seq)
             return await asyncio.wait_for(future, REPLY_TIMEOUT)
         except TimeoutError:
             raise ControlNotApplied(
