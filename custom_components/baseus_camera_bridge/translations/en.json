@@ -26,37 +26,80 @@
   },
   "entity": {
     "sensor": {
-      "battery": {"name": "Battery"},
-      "wifi_signal": {"name": "Wi-Fi signal"},
-      "firmware": {"name": "Firmware"},
-      "storage_free": {"name": "Storage free"}
+      "battery": {
+        "name": "Battery"
+      },
+      "wifi_signal": {
+        "name": "Wi-Fi signal"
+      },
+      "firmware": {
+        "name": "Firmware"
+      },
+      "storage_free": {
+        "name": "Storage free"
+      }
     },
     "binary_sensor": {
-      "online": {"name": "Online"},
-      "charging": {"name": "Charging"},
-      "sd_card": {"name": "SD card problem"},
-      "control_session": {"name": "Control session"}
+      "online": {
+        "name": "Online"
+      },
+      "charging": {
+        "name": "Charging"
+      },
+      "sd_card": {
+        "name": "SD card problem"
+      },
+      "control_session": {
+        "name": "Control session"
+      }
     },
     "switch": {
-      "camera_on": {"name": "Camera"},
-      "motion_detection": {"name": "Motion detection"},
-      "status_led": {"name": "Status LED"},
-      "night_vision": {"name": "Night vision"},
-      "siren": {"name": "Siren on detection"}
+      "camera_on": {
+        "name": "Camera"
+      },
+      "motion_detection": {
+        "name": "Motion detection"
+      },
+      "status_led": {
+        "name": "Status LED"
+      },
+      "night_vision": {
+        "name": "Night vision"
+      },
+      "siren": {
+        "name": "Siren on detection"
+      }
     },
     "select": {
-      "security_mode": {"name": "Security mode"},
-      "motion_sensitivity": {"name": "Motion sensitivity"},
-      "night_vision": {"name": "Night vision"}
+      "security_mode": {
+        "name": "Security mode"
+      },
+      "motion_sensitivity": {
+        "name": "Motion sensitivity"
+      },
+      "night_vision": {
+        "name": "Night vision",
+        "state": {
+          "b_w_night_vision": "B&W Night Vision",
+          "spotlight_night_vision": "Spotlight Night Vision",
+          "turn_off": "Turn Off"
+        }
+      }
     },
     "number": {
-      "motion_sensitivity": {"name": "Motion sensitivity"}
+      "motion_sensitivity": {
+        "name": "Motion sensitivity"
+      }
     },
     "alarm_control_panel": {
-      "security_mode": {"name": "Security mode"}
+      "security_mode": {
+        "name": "Security mode"
+      }
     },
     "siren": {
-      "siren": {"name": "Siren"}
+      "siren": {
+        "name": "Siren"
+      }
     }
   }
 }
