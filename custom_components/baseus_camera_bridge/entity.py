@@ -86,14 +86,14 @@ class BaseusEntity(CoordinatorEntity[BaseusCoordinator]):
                 model=(target or {}).get("model") or "Baseus HomeStation",
                 sw_version=(target or {}).get("firmware"),
             )
-        station_sn = (target or {}).get("station_sn")
-        info = DeviceInfo(
+        # No via_device: Home Assistant 2026 escalates the deprecated tuple form
+        # into a RuntimeError while adding entities (the call happens inside the
+        # core entity platform, so it cannot be attributed to this integration)
+        # and the second camera entity then fails to be created at all.
+        return DeviceInfo(
             identifiers={(DOMAIN, (target or {}).get("sn", self._target_id))},
             name=(target or {}).get("name", self._target_id),
             manufacturer=MANUFACTURER,
             model=(target or {}).get("model") or "Baseus Camera",
             sw_version=(target or {}).get("firmware"),
         )
-        if station_sn:
-            info["via_device"] = (DOMAIN, station_sn)
-        return info

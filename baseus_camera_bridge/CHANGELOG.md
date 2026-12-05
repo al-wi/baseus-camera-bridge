@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.4
+
+* **Every camera gets a camera entity.** The integration linked a camera to its
+  HomeStation with `DeviceInfo["via_device"]`, which Home Assistant 2026 treats
+  as deprecated: the first entity only warned, the second raised
+  `RuntimeError: ... deprecated via_device parameter` and was never added — so
+  one of two cameras was silently missing. The link is gone; the devices are
+  flat (one per station, one per camera).
+
 ## 0.2.3
 
 * The integration logs what the app reports when it sets up: app version, the
