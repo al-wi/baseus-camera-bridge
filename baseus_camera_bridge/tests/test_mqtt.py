@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -152,6 +153,8 @@ async def test_set_publishes_and_returns_the_applied_value(service, monkeypatch)
 
 async def test_set_wakes_a_sleeping_camera_once(service, monkeypatch):
     client = attach(service, monkeypatch)
+    # Quiet for an hour: the wake must not depend on the host's uptime.
+    service._last_seen[CAMERA.camera_sn] = time.monotonic() - 3600
     await service.set(CAMERA, spec_for("camera_on"), False)
     assert client.wakes == [{"sn": "CAM1", "product_id": "QRTHWZRICN", "wake_key": "wk"}]
     # The reply marked the device as seen, so the next write skips the wake.

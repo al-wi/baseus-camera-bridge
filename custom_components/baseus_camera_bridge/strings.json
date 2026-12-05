@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "Baseus Camera Bridge",
-        "description": "Connect to the Baseus Camera Bridge app's local API on port 8780. The token is the app's `api_token` option if you set one; otherwise read the generated one with the Advanced SSH & Web Terminal app: docker exec addon_<hash>_baseus_camera_bridge cat /data/api_token",
+        "description": "Connect to the Baseus Camera Bridge app's local API on port 8780. The token is the app's api_token option if you set one; otherwise the app generated one into /data/api_token inside its container (see the app DOCS, \"Where is the token?\").",
         "data": {
           "host": "Host",
           "port": "Port",
