@@ -139,7 +139,8 @@ Notes and evidence:
   `AppControl` path (`sendVision` → `{"vision": {spotlight_bri, vision_state}}`)
   that is not shipped. Unlike every other control, `vision_state` is absent
   from the cloud `child_info`, so the switch starts as off until the device
-  reports or a write is confirmed.
+  reports or a write is confirmed. **Verified on the user's N1 Plus,
+  2026-12-06:** turning the switch on lights the lamp.
 * Wake behaviour: after a few minutes idle a battery camera stops answering. The
   service sends `WatchDevice` first and waits up to 6 s; without it a write gets
   no reply at all. A write is only re-woken when the device has been quiet for
