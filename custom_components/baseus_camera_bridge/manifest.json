@@ -1,7 +1,7 @@
 {
   "domain": "baseus_camera_bridge",
   "name": "Baseus Camera Bridge",
-  "categories": ["camera"],
+  "categories": ["hubs_protocols", "security_safety"],
   "codeowners": ["@al-wi"],
   "config_flow": true,
   "documentation": "https://github.com/al-wi/baseus-camera-bridge",
