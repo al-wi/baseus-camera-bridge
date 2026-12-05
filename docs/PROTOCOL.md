@@ -148,12 +148,14 @@ Notes and evidence:
   device reports the same setting as `spotlight_bri` in `DeviceProperty` and in
   the `AppActionReply` of the spotlight switch, so the spec reads
   `SpotlightBrightness` first and falls back to `spotlight_bri` - a spotlight
-  toggle therefore keeps the number in sync.
+  toggle therefore keeps the number in sync. ***Verified on the user's
+  N1 Plus, 2026-12-06:** the slider applies and reads back.
 * `speaker_volume` is the audio settings slider
   (`AudioSettingFragment:292` → `setSpeaker_volProc`, msgType `10015`); the
   cloud device info carries `speaker_vol`, so the number is seeded at discovery.
-  Its audible effect was not measured (same speaker as the siren, which was
-  never sounded); the write/read-back pair is what ships.
+  ***Verified on the user's N1 Plus, 2026-12-06:** the slider applies and reads
+  back. Its audible effect is still unmeasured (same speaker as the siren,
+  which was never sounded).
 * Wake behaviour: after a few minutes idle a battery camera stops answering. The
   service sends `WatchDevice` first and waits up to 6 s; without it a write gets
   no reply at all. A write is only re-woken when the device has been quiet for
