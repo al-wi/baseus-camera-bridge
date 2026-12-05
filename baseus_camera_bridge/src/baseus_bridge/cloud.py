@@ -17,10 +17,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
+import os
 import re
+import stat
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import requests
 from Crypto.Cipher import PKCS1_v1_5
@@ -52,6 +56,15 @@ XM_HOST_FALLBACK = {
     "EU": "https://ipc-bu-eu-gw.baseussecurity.com",
     "AU": "https://ipc-bu-us-gw-2.baseussecurity.com",
 }
+
+
+log = logging.getLogger(__name__)
+
+# Baseus keeps one session per account: every login logs the phone app out, so
+# the token is persisted and reused, and a rejected token may only trigger one
+# new login per cooldown window.
+SESSION_FILE = "cloud_session.json"
+RELOGIN_COOLDOWN = 900.0
 
 
 class CloudError(RuntimeError):
@@ -123,7 +136,8 @@ def camera_record(cam: Camera) -> dict:
 
 class BaseusCloud:
     def __init__(self, account: str, password: str, region: str = "AUTO",
-                 country_code: str = "1", timeout: int = 25):
+                 country_code: str = "1", timeout: int = 25,
+                 session_path: Path | None = None):
         if not account or not password:
             raise CloudError("account and password are required")
         self.account = account
@@ -135,6 +149,34 @@ class BaseusCloud:
         self.resolved_region: str | None = None
         self._host: str | None = None
         self._session = requests.Session()
+        self.session_path = session_path
+        self._last_relogin = 0.0
+        self._load_session()
+
+    # --- session persistence ---
+    def _load_session(self) -> None:
+        """Reuse the token from a previous run instead of logging in again."""
+        if self.session_path is None:
+            return
+        try:
+            raw = json.loads(self.session_path.read_text())
+        except (OSError, ValueError):
+            return
+        self.token = raw.get("token") or None
+        self._host = raw.get("host") or None
+        self.resolved_region = raw.get("region") or None
+
+    def _save_session(self) -> None:
+        if self.session_path is None or not self.token:
+            return
+        payload = {"token": self.token, "host": self._host,
+                   "region": self.resolved_region}
+        try:
+            self.session_path.parent.mkdir(parents=True, exist_ok=True)
+            self.session_path.write_text(json.dumps(payload))
+            os.chmod(self.session_path, stat.S_IRUSR | stat.S_IWUSR)
+        except OSError as err:
+            log.debug("cannot persist the cloud session: %s", err)
 
     # --- auth ---
     def _rsa_pw(self) -> str:
@@ -182,6 +224,8 @@ class BaseusCloud:
             if token:
                 self.token = token
                 self.resolved_region = reg
+                self._save_session()
+                log.info("logged in via %s (new account session)", reg)
                 return token
             last = data
             msg = data.get("message") or data.get("msg")
@@ -221,6 +265,8 @@ class BaseusCloud:
                                    data=body, timeout=self.timeout)
             host = (r.json().get("payload") or {}).get("host")
             if host:
+                self._host = host
+                self._save_session()
                 return host
         except Exception:
             pass
@@ -236,12 +282,31 @@ class BaseusCloud:
         if (resp.get("payload") or {}).get("device_list") is None:
             code = resp.get("code")
             msg = resp.get("msg") or resp.get("message")
-            self.token = None
-            self.login()
+            self._relogin(code, msg)
             resp = self._fetch_device_list()
             if (resp.get("payload") or {}).get("device_list") is None:
                 raise CloudError(f"device list failed: code={code} msg={msg}")
         return resp
+
+    def _relogin(self, code, msg) -> None:
+        """Log in again, at most once per cooldown window.
+
+        A login takes the account's single session away from the phone app, so a
+        token that keeps being rejected must not become a login loop: back off
+        and let the other client keep the session.
+        """
+        now = time.monotonic()
+        if self._last_relogin and now - self._last_relogin < RELOGIN_COOLDOWN:
+            remaining = int(RELOGIN_COOLDOWN - (now - self._last_relogin))
+            raise CloudError(
+                f"cloud session rejected (code={code} msg={msg}); another client "
+                f"(the phone app) holds the session, so this app will not log in "
+                f"again for {remaining}s")
+        self._last_relogin = now
+        log.warning("cloud session rejected (code=%s msg=%s); logging in again, "
+                    "which ends the phone app's session", code, msg)
+        self.token = None
+        self.login()
 
     def _fetch_device_list(self) -> dict:
         r = self._session.post(self._host, headers=self._xm_headers("GetUserDeviceList"),

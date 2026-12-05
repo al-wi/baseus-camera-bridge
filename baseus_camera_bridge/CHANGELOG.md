@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.6
+
+* **No more logging you out of the Baseus app.** Baseus allows one session per
+  account, and the app logged in on every cloud refresh (every 5 minutes) and
+  twice at startup, which ended the phone app's session each time. It now logs
+  in once, stores the token in `/data/cloud_session.json` (mode 600) and reuses
+  it across restarts and refreshes (15 minutes now). A rejected token triggers at
+  most one new login per 15 minutes, so the app stops fighting the phone; live
+  view and the MQTT control link keep working without the token.
+* The synchronous `discover`/`dump`/`video` paths reuse the same stored session.
+
 ## 0.2.5
 
 * The first control write after a long idle could time out: the camera needs

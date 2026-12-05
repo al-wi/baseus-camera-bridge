@@ -45,8 +45,9 @@ class ControlService:
     """MQTT control link + cached device state for every camera."""
 
     def __init__(self, settings: Settings, stations: list[Station],
-                 cameras: list[Camera]):
+                 cameras: list[Camera], cloud=None):
         self.settings = settings
+        self.cloud = cloud
         self.stations = {s.sn: s for s in stations}
         self.cameras = {c.slug: c for c in cameras}
         self.client: BaseusMqtt | None = None
@@ -97,9 +98,12 @@ class ControlService:
     def _fetch_params(self) -> MqttParams:
         from .cloud import BaseusCloud
 
-        cloud = BaseusCloud(self.settings.account, self.settings.password,
-                            self.settings.region, self.settings.country_code)
-        cloud.login()
+        cloud = self.cloud
+        if cloud is None:
+            cloud = BaseusCloud(self.settings.account, self.settings.password,
+                                self.settings.region, self.settings.country_code)
+        if not cloud.token:
+            cloud.login()
         return fetch_params(cloud)
 
     async def stop(self) -> None:

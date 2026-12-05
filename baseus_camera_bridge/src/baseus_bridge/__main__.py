@@ -25,7 +25,7 @@ from aiohttp import web
 from . import __version__
 from .api import API_PORT, Runtime, build_app
 from .capture import decode_capture
-from .cloud import BaseusCloud, CloudError, camera_record
+from .cloud import SESSION_FILE, BaseusCloud, CloudError, camera_record
 from .config import Settings, instance_id, load_settings
 from .control import ControlService
 from .discovery import send_discovery
@@ -36,7 +36,7 @@ from .session import connect
 log = logging.getLogger("baseus_bridge")
 
 DISCOVERY_ATTEMPTS = 5
-REFRESH_SEC = 300
+REFRESH_SEC = 900
 
 
 def _setup_logging(level: str) -> None:
@@ -47,14 +47,17 @@ def _setup_logging(level: str) -> None:
 
 def _cloud(settings: Settings) -> BaseusCloud:
     return BaseusCloud(settings.account, settings.password, settings.region,
-                       settings.country_code)
+                       settings.country_code,
+                       session_path=settings.data_dir / SESSION_FILE)
 
 
-def _discover(settings: Settings):
-    cloud = _cloud(settings)
-    cloud.login()
+def _discover(settings: Settings, cloud: BaseusCloud | None = None):
+    """Read the device list, reusing the stored account session when possible."""
+    cloud = cloud or _cloud(settings)
+    if not cloud.token:
+        cloud.login()
     stations, cameras = cloud.discover()
-    log.info("logged in via %s; %d station(s), %d camera(s)",
+    log.info("cloud session via %s; %d station(s), %d camera(s)",
              cloud.resolved_region, len(stations), len(cameras))
     return stations, cameras
 
@@ -87,11 +90,12 @@ def _log_urls(settings: Settings, cameras) -> None:
 
 
 # --- serve -----------------------------------------------------------------
-async def _refresh_loop(settings: Settings, runtime: Runtime, mtx: MediaMtx) -> None:
+async def _refresh_loop(settings: Settings, runtime: Runtime, mtx: MediaMtx,
+                         cloud: BaseusCloud) -> None:
     while True:
         await asyncio.sleep(REFRESH_SEC)
         try:
-            stations, cameras = await asyncio.to_thread(_discover, settings)
+            stations, cameras = await asyncio.to_thread(_discover, settings, cloud)
         except Exception as err:  # noqa: BLE001 - keep serving the old list
             log.warning("cloud refresh failed: %s", err)
             continue
@@ -111,11 +115,12 @@ async def _serve() -> int:
     settings = load_settings()
     _setup_logging(settings.log_level)
 
+    cloud = _cloud(settings)
     stations = cameras = None
     last_err = None
     for attempt in range(1, DISCOVERY_ATTEMPTS + 1):
         try:
-            stations, cameras = await asyncio.to_thread(_discover, settings)
+            stations, cameras = await asyncio.to_thread(_discover, settings, cloud)
             break
         except Exception as err:  # noqa: BLE001 - report and retry
             last_err = err
@@ -138,13 +143,13 @@ async def _serve() -> int:
     except FileNotFoundError as err:
         raise SystemExit(f"cannot start MediaMTX: {err}") from err
 
-    control = ControlService(settings, stations, cameras)
+    control = ControlService(settings, stations, cameras, cloud=cloud)
     await control.start()
 
     iid = instance_id(settings.data_dir)
 
     async def refresh() -> None:
-        stations_, cameras_ = await asyncio.to_thread(_discover, settings)
+        stations_, cameras_ = await asyncio.to_thread(_discover, settings, cloud)
         _write_cameras(settings, cameras_)
         runtime.cameras = cameras_
         runtime.stations = stations_
@@ -161,7 +166,7 @@ async def _serve() -> int:
     await send_discovery(settings, iid)
     _log_urls(settings, cameras)
 
-    refresher = asyncio.create_task(_refresh_loop(settings, runtime, mtx))
+    refresher = asyncio.create_task(_refresh_loop(settings, runtime, mtx, cloud))
     try:
         rc = await mtx.wait()
         log.error("MediaMTX exited rc=%s", rc)
@@ -282,7 +287,8 @@ def main(argv=None) -> int:
         return 0
     if command == "dump":
         cloud = _cloud(settings)
-        cloud.login()
+        if not cloud.token:
+            cloud.login()
         print(json.dumps(redact(cloud.raw_device_list()), indent=2, ensure_ascii=False))
         return 0
     if command == "cmd":

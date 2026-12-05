@@ -139,10 +139,11 @@ def _command_frames(udp: bytes):
 
 def decode_capture(path: str, settings: Settings):
     """Decode command frames in a capture; print (dir, cmd, JSON) per line."""
-    from .cloud import BaseusCloud
+    from .cloud import SESSION_FILE, BaseusCloud
 
     cloud = BaseusCloud(settings.account, settings.password, settings.region,
-                        settings.country_code)
+                        settings.country_code,
+                        session_path=settings.data_dir / SESSION_FILE)
     cloud.login()
     _stations, cams = cloud.discover()
 

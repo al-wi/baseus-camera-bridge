@@ -26,7 +26,7 @@ import threading
 from pathlib import Path
 
 from . import protocol as P
-from .cloud import BaseusCloud, camera_record
+from .cloud import SESSION_FILE, BaseusCloud, camera_record
 from .config import Settings, load_settings
 from .session import SessionError, XmSession, connect
 
@@ -243,7 +243,8 @@ def resolve_camera(slug: str, settings: Settings) -> dict:
         raise SystemExit(f"camera slug {slug!r} not found in {path}")
     log(f"{path} missing; discovering from the cloud")
     cloud = BaseusCloud(settings.account, settings.password, settings.region,
-                        settings.country_code)
+                        settings.country_code,
+                        session_path=settings.data_dir / SESSION_FILE)
     _, cams = cloud.discover()
     for cam in cams:
         if cam.slug == slug:
