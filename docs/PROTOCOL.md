@@ -210,6 +210,25 @@ Mode values and what Baseus says about them (verbatim from the app's strings):
 | `3` | Schedule | "Enable as scheduled." / "The security mode will automatically switch according to the schedule." |
 | `4`–`6` | Custom | "Add Security Mode": per-mode rules, including alarm on/off, notification on/off and an alarm delay ("Armed Away", "Delayed alarm at home"). |
 
+Home vs Away — what actually differs? On the **camera** side, nothing that
+Baseus documents: both "record and send notifications, but no alarm will sound".
+The two only diverge in their stated intent and in the HomeStation layer:
+
+* `away_mode_desc`: "activate all devices when no one is at home";
+  `away_mode_remark`: "Enable when you leave home".
+* `home_mode_desc`: "You can enable this mode when people are home".
+* the scene payload carries `base_alarm_state` next to `camera_alarm_state`, and
+  custom modes can set an alarm delay per situation ("Armed Away" vs "Delayed
+  alarm at home", "Entry Delay") — that base-alarm layer is the only place a
+  Home/Away difference can live.
+
+Measured: armed Away for 10 s, then Home again — mode changed, `status` stayed
+`3`, `plan` stayed `[]`, and every other `child_info` field was identical. So the
+difference is **not observable from the API, the cloud or the camera state**; it
+can only show up when an armed HomeStation actually alarms. Treat Home and Away
+as "same camera behaviour, different escalation intent"; the mode with a
+materially different effect is Disarmed.
+
 Cross-cutting: "You can select from the following security modes: Away, Home,
 Schedule or Customize. In each mode, you can choose whether the device sounds an
 alarm or sends alarm alert notifications when triggered."
