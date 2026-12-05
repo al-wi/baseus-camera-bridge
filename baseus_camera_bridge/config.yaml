@@ -1,0 +1,52 @@
+name: Baseus Camera Bridge
+version: "0.1.0"
+slug: baseus_camera_bridge
+description: Live view and controls for Baseus Security cameras (RTSP/WebRTC/HLS + local API)
+url: https://github.com/al-wi/baseus-camera-bridge/tree/main/baseus_camera_bridge
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+host_network: true
+tmpfs: true
+stage: experimental
+image: ghcr.io/al-wi/baseus-camera-bridge
+watchdog: http://[HOST]:[PORT:8780]/api/health
+discovery:
+  - baseus_camera_bridge
+backup_exclude:
+  - snapshots/*
+options:
+  account: ""
+  password: ""
+  region: AUTO
+  country_code: "1"
+  stream_quality: hd
+  always_on: false
+  start_timeout: 60
+  close_after: 30
+  rtsp_port: 8554
+  webrtc_port: 8889
+  hls_port: 8888
+  rtsp_username: ""
+  rtsp_password: ""
+  api_token: ""
+  log_level: info
+schema:
+  account: str
+  password: password
+  region: list(AUTO|US|EU|AU)
+  country_code: match(^[0-9]{1,4}$)
+  stream_quality: list(hd|sd)
+  always_on: bool
+  start_timeout: int(10,180)
+  close_after: int(0,600)
+  rtsp_port: port
+  webrtc_port: port
+  hls_port: port
+  rtsp_username: str?
+  rtsp_password: password?
+  api_token: password?
+  log_level: list(debug|info|warning|error)

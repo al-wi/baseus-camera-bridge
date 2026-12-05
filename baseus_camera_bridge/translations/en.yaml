@@ -1,0 +1,46 @@
+configuration:
+  account:
+    name: Baseus account
+    description: The e-mail address you use in the Baseus Security app.
+  password:
+    name: Baseus password
+    description: The password for that account. Stored by Home Assistant in the app configuration.
+  region:
+    name: Region
+    description: Login region. AUTO tries US, EU and AU in turn.
+  country_code:
+    name: Country code
+    description: Phone country code sent to the login endpoint (1 = US).
+  stream_quality:
+    name: Stream quality
+    description: hd is the main stream, sd the sub stream. Use sd when the browser cannot play the HD stream.
+  always_on:
+    name: Always on
+    description: Keep every camera streaming from startup. Best for mains-powered cameras; drains batteries.
+  start_timeout:
+    name: Start timeout (s)
+    description: How long MediaMTX waits for the bridge to publish its first frame.
+  close_after:
+    name: Close after (s)
+    description: How long a stream stays open after the last viewer leaves.
+  rtsp_port:
+    name: RTSP port
+    description: RTSP listen port.
+  webrtc_port:
+    name: WebRTC port
+    description: WebRTC listen port.
+  hls_port:
+    name: HLS port
+    description: HLS listen port.
+  rtsp_username:
+    name: RTSP username
+    description: Optional. When set, RTSP/HLS/WebRTC reads require this user.
+  rtsp_password:
+    name: RTSP password
+    description: Password for the RTSP user.
+  api_token:
+    name: API token
+    description: Bearer token for the local API. Leave empty to generate one into /data/api_token.
+  log_level:
+    name: Log level
+    description: Verbosity of the app log.

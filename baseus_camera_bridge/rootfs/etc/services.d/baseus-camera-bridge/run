@@ -1,0 +1,6 @@
+#!/command/with-contenv bashio
+# ==============================================================================
+# Start the Baseus Camera Bridge: cloud discovery, MediaMTX, control sessions
+# and the local control API.
+# ==============================================================================
+exec python3 -m baseus_bridge serve

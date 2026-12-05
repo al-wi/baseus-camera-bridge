@@ -1,0 +1,44 @@
+[project]
+name = "baseus-bridge"
+version = "0.1.0"
+description = "Baseus Security camera P2P bridge: live view + local control API"
+requires-python = ">=3.13"
+dependencies = [
+  "aiopppp==0.2.3",
+  "aiohttp>=3.10",
+  "pycryptodome>=3.20",
+  "requests>=2.31",
+]
+
+[project.scripts]
+baseus-bridge = "baseus_bridge.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[dependency-groups]
+dev = [
+  "pytest",
+  "pytest-asyncio",
+  "pytest-aiohttp",
+  "ruff",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]

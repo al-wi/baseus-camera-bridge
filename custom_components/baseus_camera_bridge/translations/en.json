@@ -1,0 +1,62 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Baseus Camera Bridge",
+        "description": "Connect to the Baseus Camera Bridge app's local API. The token is in the app's api_token option, or in /data/api_token.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "token": "API token"
+        }
+      },
+      "hassio_confirm": {
+        "title": "Baseus Camera Bridge",
+        "description": "The Baseus Camera Bridge app was found at {host}:{port}. Add it?"
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to the app. Is it running?",
+      "invalid_auth": "The API token was rejected."
+    },
+    "abort": {
+      "already_configured": "This app instance is already configured.",
+      "cannot_connect": "Failed to connect to the app."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "battery": {"name": "Battery"},
+      "wifi_signal": {"name": "Wi-Fi signal"},
+      "firmware": {"name": "Firmware"},
+      "storage_free": {"name": "Storage free"}
+    },
+    "binary_sensor": {
+      "online": {"name": "Online"},
+      "charging": {"name": "Charging"},
+      "sd_card": {"name": "SD card problem"},
+      "control_session": {"name": "Control session"}
+    },
+    "switch": {
+      "camera_on": {"name": "Camera"},
+      "motion_detection": {"name": "Motion detection"},
+      "status_led": {"name": "Status LED"},
+      "night_vision": {"name": "Night vision"},
+      "siren": {"name": "Siren on detection"}
+    },
+    "select": {
+      "security_mode": {"name": "Security mode"},
+      "motion_sensitivity": {"name": "Motion sensitivity"},
+      "night_vision": {"name": "Night vision"}
+    },
+    "number": {
+      "motion_sensitivity": {"name": "Motion sensitivity"}
+    },
+    "alarm_control_panel": {
+      "security_mode": {"name": "Security mode"}
+    },
+    "siren": {
+      "siren": {"name": "Siren"}
+    }
+  }
+}
