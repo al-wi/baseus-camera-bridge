@@ -1,0 +1,18 @@
+Baseus Camera Bridge
+Copyright (c) 2026 al-wi
+
+This software is distributed under the MIT license (see LICENSE). Portions are
+derived from the following MIT-licensed projects, whose copyright notices are
+retained here:
+
+  pickeld/baseus-cam-bridge            Copyright (c) pickeld
+  pickeld/baseus-home-assistant        Copyright (c) pickeld
+  saschaweiss/baseus-cam-bridge        Copyright (c) saschaweiss
+  beavis108/baseus-cam-bridge-fork     Copyright (c) beavis108
+  meowgoober/soliom-home-camera-ha     Copyright (c) meowgoober
+
+Specifically: the cloud client, XM command framing, AV reassembly, redaction
+and pcap decoder come from pickeld/baseus-cam-bridge; the XM heartbeat from
+saschaweiss/baseus-cam-bridge; the immediate DRW ACK, frame writer,
+parameter-set detection and DRW reorder from beavis108/baseus-cam-bridge-fork;
+the PPPP ALIVE cadence finding from meowgoober/soliom-home-camera-ha.

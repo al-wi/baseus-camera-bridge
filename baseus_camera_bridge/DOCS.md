@@ -34,11 +34,11 @@ HomeStation controls that the Baseus app itself uses.
 | 8888 | tcp | HLS |
 | 8889 | tcp | WebRTC (HTTP/WS signalling) |
 | 8189 | udp | WebRTC media |
-| 8780 | tcp | Local control API (also the Supervisor watchdog) |
+| 8780 | tcp | Local control API (also the container healthcheck) |
 
 ## The local API
 
-`GET /api/health` is unauthenticated and is what the Supervisor watchdog polls.
+`GET /api/health` is unauthenticated and is what the container healthcheck polls.
 Every other route needs the token:
 
 ```sh

@@ -79,4 +79,5 @@ and
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). Third-party copyright notices are in
+[NOTICE](NOTICE).
