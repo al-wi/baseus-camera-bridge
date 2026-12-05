@@ -92,10 +92,15 @@ class FrameWriter:
 
 
 def ffmpeg_argv(codec: str, settings: Settings, slug: str) -> list[str]:
-    """The exact ffmpeg command line used to publish RTSP + the snapshot JPEG."""
+    """The exact ffmpeg command line used to publish RTSP + the snapshot JPEG.
+
+    ``-y`` is load bearing: the snapshot file survives between sessions, and
+    without it ffmpeg stops with "File ... already exists" before it ever
+    publishes, which kills the whole stream (not just the thumbnail).
+    """
     snapshot = settings.data_dir / "snapshots" / f"{slug}.jpg"
     return [
-        "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-fflags", "+genpts", "-use_wallclock_as_timestamps", "1",
         "-analyzeduration", "1M", "-probesize", "1M",
         "-f", codec, "-skip_frame", "nokey", "-i", "pipe:0",

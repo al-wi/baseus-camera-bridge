@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.2
+
+* **Live view works on the second and every later session.** The ffmpeg command
+  line was missing `-y`, so once `snapshots/<slug>.jpg` existed ffmpeg stopped
+  with "File ... already exists" before it published anything — the stream
+  never started and Home Assistant stayed on "Wird verbunden". Reproduced and
+  fixed, with the command line now covered by a test.
+
 ## 0.2.1
 
 * MediaMTX's MoQ protocol is disabled: it bound two extra ports (8892/8893) and
