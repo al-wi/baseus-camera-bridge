@@ -5,6 +5,7 @@
   dump            print the redacted raw cloud device list
   cmd             send one XM command to a station/camera (the research tool)
   monitor         print every command-channel push from a station
+  listen          print every Baseus MQTT message (events, property pushes)
   decode-capture  decode XM commands out of a pcap of your own network
   video           the per-camera bridge, normally started by MediaMTX
 """
@@ -30,6 +31,7 @@ from .config import Settings, instance_id, load_settings
 from .control import ControlService
 from .discovery import send_discovery
 from .mediamtx import MediaMtx, write_config
+from .mqtt import BaseusMqtt, fetch_params
 from .redact import redact
 from .session import connect
 
@@ -235,6 +237,34 @@ async def _monitor(settings: Settings, target: str) -> int:
     return 0
 
 
+async def _listen(settings: Settings, seconds: float) -> int:
+    """Print every message on the account's Baseus MQTT topic.
+
+    Reuses the stored account session, so it does not log the phone app out.
+    Useful for finding out what the device pushes for events (motion, alarm).
+    """
+    cloud = _cloud(settings)
+    if not cloud.token:
+        cloud.login()
+    params = await asyncio.to_thread(fetch_params, cloud)
+    print(f"listening on {params.subscribe} for {seconds:.0f}s (Ctrl-C to stop)",
+          flush=True)
+
+    def on_message(body: dict) -> None:
+        body = {"t": time.strftime("%H:%M:%S"), **redact(body)}
+        print(json.dumps(body, ensure_ascii=False), flush=True)
+
+    client = BaseusMqtt(params, loop=asyncio.get_running_loop(), on_message=on_message)
+    client.start()
+    if not await asyncio.to_thread(client.wait_connected):
+        raise SystemExit("cannot connect to the Baseus MQTT broker")
+    try:
+        await asyncio.sleep(seconds)
+    finally:
+        await asyncio.to_thread(client.stop)
+    return 0
+
+
 # --- argument parsing ------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="baseus-bridge",
@@ -251,6 +281,9 @@ def build_parser() -> argparse.ArgumentParser:
     cmd.add_argument("--cmd", type=int, required=True, dest="cmd_id")
     cmd.add_argument("--body", default="", help="JSON merged into the default body")
     cmd.add_argument("--timeout", type=float, default=8.0)
+
+    listen = sub.add_parser("listen", help="print every Baseus MQTT message")
+    listen.add_argument("--seconds", type=float, default=120.0)
 
     mon = sub.add_parser("monitor", help="print command-channel pushes from a target")
     mon.add_argument("--target", required=True)
@@ -300,6 +333,8 @@ def main(argv=None) -> int:
             return asyncio.run(_cmd(settings, args.target, args.cmd_id, body, args.timeout))
         except CloudError as err:
             raise SystemExit(str(err)) from err
+    if command == "listen":
+        return asyncio.run(_listen(settings, args.seconds))
     if command == "monitor":
         return asyncio.run(_monitor(settings, args.target))
     if command == "decode-capture":

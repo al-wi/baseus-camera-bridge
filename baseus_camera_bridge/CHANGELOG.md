@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.7
+
+* New `baseus-bridge listen [--seconds N]` command: prints every message the
+  Baseus MQTT broker pushes for the account (property changes, online status,
+  replies). It reuses the stored session, so it does not log the phone app out.
+
 ## 0.2.6
 
 * **No more logging you out of the Baseus app.** Baseus allows one session per

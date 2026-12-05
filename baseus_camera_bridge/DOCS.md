@@ -127,6 +127,21 @@ want the phone to win, just log in there — Home Assistant backs off and keeps
 serving video and controls. Delete `/data/cloud_session.json` to force a fresh
 login.
 
+## Debugging
+
+`listen` prints every message Baseus's MQTT broker pushes for your account:
+property changes, online status, replies. It reuses the stored account session,
+so it does **not** log the phone app out:
+
+```sh
+docker exec -it addon_<hash>_baseus_camera_bridge baseus-bridge listen --seconds 120
+```
+
+Run it while something happens in front of a camera (or while you change a
+setting in the phone app) to see what the device reports. `discover`, `dump`,
+`cmd` and `monitor` are the other research commands; they all reuse the same
+session.
+
 ## Tuning
 
 * **Mains-powered cameras**: set `always_on: true` so a stream is up before the
