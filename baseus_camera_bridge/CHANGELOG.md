@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.5
+
+* The first control write after a long idle could time out: the camera needs
+  more than 20 s to wake and answer from cold (measured). The wake window is
+  now 15 s and the reply window 30 s, and the integration waits 60 s for a
+  control call instead of 30 s.
+
 ## 0.2.4
 
 * **Every camera gets a camera entity.** The integration linked a camera to its

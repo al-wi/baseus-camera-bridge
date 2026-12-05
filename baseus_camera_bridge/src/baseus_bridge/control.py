@@ -26,9 +26,11 @@ from .mqtt import BaseusMqtt, MqttError, MqttParams, fetch_params
 
 log = logging.getLogger(__name__)
 
-WAKE_WAIT = 6.0        # seconds to give a camera to wake up before sending
+WAKE_WAIT = 15.0       # a sleeping camera can take this long to report in
 WAKE_FRESH = 45.0      # a device seen this recently does not need a wake
-REPLY_TIMEOUT = 20.0   # the first reply after a wake is the slow one
+# The first write after a long idle has to survive the wake: measured 20-25 s
+# on an N1 Plus, so the reply window has to be wider than the wait.
+REPLY_TIMEOUT = 30.0
 
 
 class ControlNotApplied(RuntimeError):

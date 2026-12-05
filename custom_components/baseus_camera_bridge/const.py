@@ -14,5 +14,6 @@ MANUFACTURER = "Baseus"
 
 # The app pushes state changes itself; this is just the safety net.
 UPDATE_INTERVAL_SECONDS = 10
-# Camera wakes are slow, so control writes get their own, longer timeout.
-SET_CONTROL_TIMEOUT = 30
+# A control write may have to wake a battery camera and wait for its reply;
+# measured 20-25 s for the first write after a long idle, so stay above it.
+SET_CONTROL_TIMEOUT = 60

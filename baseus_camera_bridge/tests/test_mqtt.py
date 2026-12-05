@@ -96,6 +96,9 @@ def attach(svc, monkeypatch, **kwargs) -> FakeClient:
     client = FakeClient(svc, asyncio.get_running_loop(), **kwargs)
     svc.client = client
     svc.link = "connected"
+    # The device just talked, so writes skip the wake wait; the wake test sets
+    # an old timestamp explicitly.
+    svc._last_seen[CAMERA.camera_sn] = time.monotonic()
     return client
 
 
