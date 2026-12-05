@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.3
+
+* **Spotlight brightness** per camera as a `number` (1-100): `AppControl`
+  `{"SpotlightBrightness": n}` (msgType 10042), the app's spotlight settings
+  slider. It also reads the device's `spotlight_bri`, which the spotlight
+  switch receives, so toggling the lamp keeps the number in sync.
+* **Speaker volume** per camera as a `number` (0-100): `{"speaker_vol": n}`
+  (msgType 10015), the app's audio settings slider. Seeded from the cloud
+  device info, so the entity exists before the first write.
 ## 0.3.2
 
 * The spotlight switch had no name: the integration was missing the

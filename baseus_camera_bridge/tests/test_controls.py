@@ -26,6 +26,7 @@ def test_registry_covers_the_verified_controls():
     assert [s.key for s in CONTROLS] == [
         "security_mode", "camera_on", "motion_detection", "motion_sensitivity",
         "status_led", "night_vision", "siren", "spotlight",
+        "spotlight_brightness", "speaker_volume",
     ]
     assert all(s.level == "camera" for s in CONTROLS)
 
@@ -128,3 +129,41 @@ def test_spotlight_reads_vision_state():
 
 def test_spotlight_defaults_to_off_before_the_device_reports():
     assert spec_for("spotlight").default is False
+
+
+# --- number controls: spotlight brightness and speaker volume --------------
+def test_spotlight_brightness_payload():
+    spec = spec_for("spotlight_brightness")
+    assert spec.platform == "number"
+    assert spec.payload(70, STATE) == {"SpotlightBrightness": 70}
+    assert (spec.min, spec.max, spec.step) == (1, 100, 1)
+
+
+def test_spotlight_brightness_reads_both_spellings():
+    spec = spec_for("spotlight_brightness")
+    # The reply to the slider echoes the request key...
+    assert spec.parse({"SpotlightBrightness": 60}) == 60
+    # ...while DeviceProperty and the switch's AppActionReply use spotlight_bri.
+    assert spec.parse({"spotlight_bri": 80}) == 80
+    assert spec.parse(STATE) is None
+    assert spec.default == 50
+
+
+def test_speaker_volume_payload_and_parse():
+    spec = spec_for("speaker_volume")
+    assert spec.platform == "number"
+    assert spec.payload(40, STATE) == {"speaker_vol": 40}
+    assert spec.parse({"speaker_vol": 40}) == 40
+    assert (spec.min, spec.max, spec.step) == (0, 100, 1)
+
+
+@pytest.mark.parametrize(("key", "bad"), [
+    ("spotlight_brightness", 0),
+    ("spotlight_brightness", 101),
+    ("spotlight_brightness", "high"),
+    ("speaker_volume", -1),
+    ("speaker_volume", 101),
+])
+def test_number_validation_rejects_out_of_range(key, bad):
+    with pytest.raises(ValueError):
+        spec_for(key).validate(bad)

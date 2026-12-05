@@ -31,7 +31,8 @@ def control_targets(coordinator: BaseusCoordinator, spec: dict) -> list[tuple[st
     return out
 
 
-CONFIG_KEYS = frozenset({"status_led", "night_vision", "motion_sensitivity"})
+CONFIG_KEYS = frozenset({"status_led", "night_vision", "motion_sensitivity",
+                         "spotlight_brightness", "speaker_volume"})
 
 
 class BaseusEntity(CoordinatorEntity[BaseusCoordinator]):

@@ -42,6 +42,7 @@ class ControlSpec:
     action_id: str = ""                # send as AppAction with this id
     extra: tuple[tuple[str, int], ...] = ()  # fixed fields the device needs too
     default: bool | int | str | None = None  # value before the device reports one
+    alt_path: tuple[str, ...] = ()     # the same value under another device key
 
     # --- values ---
     def normalize(self, value) -> int:
@@ -89,14 +90,21 @@ class ControlSpec:
             raise ValueError(f"{self.key} must be one of {', '.join(self.options)}")
 
     # --- device state <-> message ---
+    @staticmethod
+    def _lookup(state: dict, path: tuple[str, ...]) -> tuple[bool, object]:
+        node: object = state
+        for part in path:
+            if not isinstance(node, dict) or part not in node:
+                return False, None
+            node = node[part]
+        return True, node
+
     def parse(self, state: dict):
         """Read the control out of a device state / notification payload."""
-        node = state
-        for part in self.path:
-            if not isinstance(node, dict) or part not in node:
-                return None
-            node = node[part]
-        return self.denormalize(node)
+        found, node = self._lookup(state, self.path)
+        if not found and self.alt_path:
+            found, node = self._lookup(state, self.alt_path)
+        return self.denormalize(node) if found else None
 
     def payload(self, value, state: dict) -> dict:
         """Build the AppControl payload, keeping sibling fields of the object."""
@@ -142,6 +150,15 @@ CONTROLS: tuple[ControlSpec, ...] = (
         on_value=5, off_value=6, action_id="VisualSwitch",
         extra=(("spotlight_bri", 50),), default=False,
     ),
+    # The app's spotlight settings slider: AppControl {"SpotlightBrightness": n}
+    # (msgType 10042). The device reports the same value as spotlight_bri.
+    ControlSpec(
+        "spotlight_brightness", "camera", "number", ("SpotlightBrightness",),
+        min=1, max=100, step=1, alt_path=("spotlight_bri",), default=50,
+    ),
+    # The app's audio settings slider: AppControl {"speaker_vol": n} (10015).
+    ControlSpec("speaker_volume", "camera", "number", ("speaker_vol",),
+                min=0, max=100, step=1),
 )
 
 

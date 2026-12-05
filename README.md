@@ -7,7 +7,8 @@ The app talks to the HomeStation/camera over the local P2P protocol, decrypts
 the live stream, and republishes it as **RTSP / WebRTC / HLS** through MediaMTX.
 It also runs a small local HTTP API that exposes the device controls the Baseus
 app itself uses (security mode, camera on/off, motion detection, motion
-sensitivity, status LED, night vision, siren, spotlight).
+sensitivity, status LED, night vision, siren, spotlight, spotlight
+brightness, speaker volume).
 
 The integration turns all of that into native Home Assistant entities and is
 auto-discovered by Supervisor.

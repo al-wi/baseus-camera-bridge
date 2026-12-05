@@ -110,6 +110,8 @@ fields preserved.
 | `night_vision` | `select` | `{"NightVisionMode": n}` | `0` B&W, `1` spotlight, `2` off | reply echoes `NightVisionMode` |
 | `siren` | `switch` | `{"alert_voice": 0\|1}` | bool | reply echoes `alert_voice` |
 | `spotlight` | `switch` | `{"vision_state": 5\|6, "spotlight_bri": 50}` | bool | reply echoes `vision_state` |
+| `spotlight_brightness` | `number` | `{"SpotlightBrightness": n}` | `1`–`100`, step 1 | reply echoes `SpotlightBrightness` |
+| `speaker_volume` | `number` | `{"speaker_vol": n}` | `0`–`100`, step 1 | reply echoes `speaker_vol` |
 
 Notes and evidence:
 
@@ -141,6 +143,17 @@ Notes and evidence:
   from the cloud `child_info`, so the switch starts as off until the device
   reports or a write is confirmed. **Verified on the user's N1 Plus,
   2026-12-06:** turning the switch on lights the lamp.
+* `spotlight_brightness` is the spotlight settings slider
+  (`SpotlightSettingsFragment` → `setSpotlightBrightness`, msgType `10042`). The
+  device reports the same setting as `spotlight_bri` in `DeviceProperty` and in
+  the `AppActionReply` of the spotlight switch, so the spec reads
+  `SpotlightBrightness` first and falls back to `spotlight_bri` - a spotlight
+  toggle therefore keeps the number in sync.
+* `speaker_volume` is the audio settings slider
+  (`AudioSettingFragment:292` → `setSpeaker_volProc`, msgType `10015`); the
+  cloud device info carries `speaker_vol`, so the number is seeded at discovery.
+  Its audible effect was not measured (same speaker as the siren, which was
+  never sounded); the write/read-back pair is what ships.
 * Wake behaviour: after a few minutes idle a battery camera stops answering. The
   service sends `WatchDevice` first and waits up to 6 s; without it a write gets
   no reply at all. A write is only re-woken when the device has been quiet for

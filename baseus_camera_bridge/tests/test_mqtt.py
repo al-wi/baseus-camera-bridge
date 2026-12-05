@@ -260,7 +260,8 @@ def test_seed_fills_a_new_device_from_the_cloud(service):
                    info={"camera_on": 1, "NightVisionMode": 2})
     service.seed([STATION], [CAMERA, other])
     assert service.controls(other) == {"camera_on": True, "night_vision": "turn_off",
-                                       "spotlight": False}
+                                       "spotlight": False,
+                                       "spotlight_brightness": 50}
 
 
 def test_state_reports_the_link(service):
@@ -369,3 +370,27 @@ def test_action_envelope_matches_the_app():
     assert body["payload"] == {"vision_state": 5, "spotlight_bri": 50}
     assert body["seq"] == "9"
     assert body["expands"]["productId"] == "P1"
+
+
+# --- number controls go out as AppControl ----------------------------------
+def test_speaker_volume_seeds_from_the_cloud():
+    camera = replace(CAMERA, info={**CAMERA.info, "speaker_vol": 70})
+    svc = ControlService(make_settings(), [STATION], [camera])
+    assert svc.controls(camera)["speaker_volume"] == 70
+
+
+async def test_speaker_volume_is_an_app_control(service, monkeypatch):
+    client = attach(service, monkeypatch)
+    spec = spec_for("speaker_volume")
+    assert await service.set(CAMERA, spec, 40) == 40
+    assert client.published == [{"sn": "CAM1", "payload": {"speaker_vol": 40},
+                                 "product_id": "QRTHWZRICN", "wake_key": "",
+                                 "seq": 1}]
+    assert client.actions == []
+
+
+async def test_spotlight_brightness_is_an_app_control(service, monkeypatch):
+    client = attach(service, monkeypatch)
+    spec = spec_for("spotlight_brightness")
+    assert await service.set(CAMERA, spec, 70) == 70
+    assert client.published[0]["payload"] == {"SpotlightBrightness": 70}

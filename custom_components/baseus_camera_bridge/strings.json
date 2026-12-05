@@ -92,6 +92,12 @@
     "number": {
       "motion_sensitivity": {
         "name": "Motion sensitivity"
+      },
+      "spotlight_brightness": {
+        "name": "Spotlight brightness"
+      },
+      "speaker_volume": {
+        "name": "Speaker volume"
       }
     },
     "alarm_control_panel": {
