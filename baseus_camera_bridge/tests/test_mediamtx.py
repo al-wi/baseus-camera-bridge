@@ -28,6 +28,9 @@ def test_on_demand_by_default():
     assert "runOnDemandStartTimeout: 60s" in cfg
     assert "runOnDemandCloseAfter: 30s" in cfg
     assert "runOnInit" not in cfg
+    assert "rtmp: false" in cfg
+    assert "srt: false" in cfg
+    assert "moq: false" in cfg  # 1.22 would otherwise bind 8892/8893
     assert "rtspTransports: [tcp]" in cfg
     assert "rtspAddress: :8554" in cfg
     assert "webrtcAddress: :8889" in cfg

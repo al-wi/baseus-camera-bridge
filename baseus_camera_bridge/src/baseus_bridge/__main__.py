@@ -133,7 +133,10 @@ async def _serve() -> int:
     log.info("wrote %d path(s) to %s", len(cameras), config_path)
 
     mtx = MediaMtx(config_path)
-    await mtx.start()
+    try:
+        await mtx.start()
+    except FileNotFoundError as err:
+        raise SystemExit(f"cannot start MediaMTX: {err}") from err
 
     control = ControlService(settings, stations, cameras)
     await control.start()

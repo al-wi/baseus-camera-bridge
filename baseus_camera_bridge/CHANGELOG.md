@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1
+
+* MediaMTX's MoQ protocol is disabled: it bound two extra ports (8892/8893) and
+  generated a throwaway TLS certificate next to the working directory.
+* `MEDIAMTX_BIN` can override the binary path for local runs, and a missing
+  binary now fails with one clear line instead of a traceback.
+
 ## 0.2.0
 
 * **Controls work.** Every setting is applied over Baseus's MQTT broker — the

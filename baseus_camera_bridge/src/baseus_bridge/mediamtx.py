@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -19,7 +20,7 @@ from pathlib import Path
 from .config import Settings
 
 CONFIG_NAME = "mediamtx.yml"
-MEDIAMTX_BIN = "mediamtx"
+MEDIAMTX_BIN = os.environ.get("MEDIAMTX_BIN", "mediamtx")
 
 
 def _path_block(slug: str, settings: Settings) -> list[str]:
@@ -53,6 +54,7 @@ def render(settings: Settings, cameras) -> str:
         "webrtcLocalUDPAddress: :8189",
         "rtmp: false",
         "srt: false",
+        "moq: false",
         "api: false",
         "metrics: false",
         "pprof: false",

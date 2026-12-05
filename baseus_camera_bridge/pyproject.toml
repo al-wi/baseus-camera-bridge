@@ -1,6 +1,6 @@
 [project]
 name = "baseus-bridge"
-version = "0.2.0"
+version = "0.2.1"
 description = "Baseus Security camera P2P bridge: live view + local control API"
 requires-python = ">=3.13"
 dependencies = [
