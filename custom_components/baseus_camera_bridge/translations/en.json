@@ -68,6 +68,9 @@
       },
       "siren": {
         "name": "Siren on detection"
+      },
+      "spotlight": {
+        "name": "Spotlight"
       }
     },
     "select": {

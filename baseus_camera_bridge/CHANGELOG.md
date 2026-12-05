@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.2
+
+* The spotlight switch had no name: the integration was missing the
+  translation for the new control, so Home Assistant fell back to the device
+  name and created `switch.<device>`. It is named "Spotlight" now, i.e.
+  `<device> Spotlight`. Existing installs keep their entity ID - rename it to
+  `switch.<device>_spotlight` in Settings -> Entities if you automate on it.
 ## 0.3.1
 
 * **Spotlight.** The camera's live-view spotlight is a `switch` now:
