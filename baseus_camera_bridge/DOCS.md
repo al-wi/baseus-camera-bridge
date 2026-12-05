@@ -70,6 +70,7 @@ curl -s -H "Authorization: Bearer $TOKEN" http://<ha-host>:8780/api/state | jq
 | `/api/state` | GET | Everything: RTSP settings, control specs, stations, cameras. |
 | `/api/controls` | POST | `{"target":"<camera slug>","control":"<key>","value":…}` |
 | `/api/cameras/<slug>/snapshot` | GET | Latest snapshot JPEG. |
+| `/api/cameras/<slug>/event.jpg` | GET | Thumbnail of the last motion event. |
 | `/api/refresh` | POST | Force a cloud refresh and a control poll. |
 
 Error codes: `401 unauthorized`, `404 unknown_target` / `unknown_control`,

@@ -264,3 +264,58 @@ async def test_json_round_trip_of_a_published_body(service, monkeypatch):
     await service.set(CAMERA, spec_for("motion_sensitivity"), 55)
     body = json.loads(json.dumps(client.published[0]["payload"]))
     assert body == {"PIR": {"pir_state": 1, "pir_sen": 55}}
+
+
+# --- motion events ---------------------------------------------------------
+async def test_motion_event_stores_the_thumbnail(service, monkeypatch, tmp_path):
+    attach(service, monkeypatch)
+    service.settings.data_dir = tmp_path
+    monkeypatch.setattr(service, "_download",
+                        lambda url: asyncio.sleep(0, result=b"\xff\xd8thumb"))
+
+    service._on_message({
+        "method": "DeviceNotify", "notifyId": "EventThumb",
+        "payload": {"sn": "CAM1", "thumb_url": "https://x/y.jpg",
+                    "thumb_path": "eu-ipc-s3/iv/QRTHWZRICN/CAM1/1796507077866.jpg",
+                    "thumb_create": 1796507104677, "channel": 0},
+        "expands": {"sn": "CAM1"},
+    })
+    await asyncio.sleep(0.05)
+
+    event = service.last_event(CAMERA)
+    assert event["at"] == 1796507104.677
+    assert event["has_image"] is True
+    assert (tmp_path / "events" / "haust-r.jpg").read_bytes() == b"\xff\xd8thumb"
+
+
+async def test_motion_event_matches_by_sn_not_channel(service, monkeypatch, tmp_path):
+    attach(service, monkeypatch)
+    service.settings.data_dir = tmp_path
+    monkeypatch.setattr(service, "_download",
+                        lambda url: asyncio.sleep(0, result=b"\xff\xd8thumb"))
+    # The device reports channel 0 for this camera, while we know it as channel 1.
+    service._on_message({"method": "DeviceNotify", "notifyId": "EventThumb",
+                         "payload": {"sn": "CAM1", "thumb_url": "https://x/y.jpg",
+                                     "thumb_create": 1796507104677, "channel": 0}})
+    await asyncio.sleep(0.05)
+    assert service.last_event(CAMERA) is not None
+
+
+async def test_motion_event_for_an_unknown_camera_is_ignored(service, monkeypatch):
+    attach(service, monkeypatch)
+    service._on_message({"method": "DeviceNotify", "notifyId": "EventThumb",
+                         "payload": {"sn": "OTHER", "thumb_url": "https://x/y.jpg",
+                                     "thumb_create": 1, "channel": 0}})
+    await asyncio.sleep(0.05)
+    assert service.last_event(CAMERA) is None
+
+
+async def test_motion_event_without_a_url_still_records_time(service, monkeypatch, tmp_path):
+    attach(service, monkeypatch)
+    service.settings.data_dir = tmp_path
+    service._on_message({"method": "DeviceNotify", "notifyId": "EventThumb",
+                         "payload": {"sn": "CAM1", "thumb_create": 1796507104677}})
+    await asyncio.sleep(0.05)
+    event = service.last_event(CAMERA)
+    assert event["at"] == 1796507104.677
+    assert event["has_image"] is False

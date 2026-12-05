@@ -12,7 +12,7 @@ from aiohttp import web
 
 from . import __version__
 from .cloud import Camera, Station, station_telemetry, telemetry
-from .control import ControlNotApplied, ControlService, ControlUnavailable
+from .control import EVENT_DIR, ControlNotApplied, ControlService, ControlUnavailable
 from .controls import CONTROLS, spec_for
 from .mqtt import MqttError
 
@@ -52,6 +52,7 @@ class Runtime:
                 "model": cam.model, "online": cam.online,
                 **telemetry({**(cam.info or {}), **self.control.device_state(cam)}),
                 "controls": self.control.controls(cam),
+                "last_event": self.control.last_event(cam),
             }
             for cam in self.cameras
         ]
@@ -104,6 +105,7 @@ def build_app(runtime: Runtime) -> web.Application:
     app.router.add_post("/api/controls", _controls)
     app.router.add_post("/api/refresh", _refresh)
     app.router.add_get("/api/cameras/{slug}/snapshot", _snapshot)
+    app.router.add_get("/api/cameras/{slug}/event.jpg", _event_image)
     return app
 
 
@@ -161,6 +163,18 @@ async def _controls(request: web.Request) -> web.Response:
         log.warning("control %s on %s failed: %s", key, target_name, err)
         return _error(502, "not_applied", str(err))
     return web.json_response({"target": target_name, "control": key, "value": value})
+
+
+async def _event_image(request: web.Request) -> web.Response:
+    """The thumbnail of the last motion event, cached by the app."""
+    if not _authorized(request):
+        return _unauthorized()
+    runtime = request.app[RUNTIME_KEY]
+    slug = request.match_info["slug"]
+    path = runtime.settings.data_dir / EVENT_DIR / f"{slug}.jpg"
+    if not path.is_file():
+        return _error(404, "no_event", f"no motion event image for {slug!r}")
+    return web.FileResponse(path, headers={"Content-Type": "image/jpeg"})
 
 
 async def _snapshot(request: web.Request) -> web.Response:

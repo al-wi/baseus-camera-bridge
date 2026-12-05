@@ -100,6 +100,16 @@
       "siren": {
         "name": "Siren"
       }
+    },
+    "event": {
+      "motion": {
+        "name": "Motion"
+      }
+    },
+    "image": {
+      "last_event": {
+        "name": "Last motion"
+      }
     }
   }
 }

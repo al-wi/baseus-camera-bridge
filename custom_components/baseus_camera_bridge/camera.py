@@ -41,7 +41,8 @@ class BaseusCamera(BaseusEntity, Camera):
     """A Baseus camera, streamed from the app's RTSP endpoint."""
 
     _attr_name = None
-    _attr_supported_features = CameraEntityFeature.STREAM
+    _attr_supported_features = (
+        CameraEntityFeature.STREAM | CameraEntityFeature.ON_OFF)
 
     def __init__(self, coordinator: BaseusCoordinator, slug: str) -> None:
         BaseusEntity.__init__(self, coordinator, slug)
@@ -64,8 +65,13 @@ class BaseusCamera(BaseusEntity, Camera):
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
+        """The live snapshot; the last motion thumbnail while nothing streams."""
         try:
-            return await self.coordinator.client.async_snapshot(self._target_id)
+            image = await self.coordinator.client.async_snapshot(self._target_id)
+            if image is None:
+                image = await self.coordinator.client.async_event_image(
+                    self._target_id)
+            return image
         except CannotConnect:
             return None
 
@@ -81,6 +87,23 @@ class BaseusCamera(BaseusEntity, Camera):
 
     async def async_turn_off(self, **kwargs) -> None:
         await self._set_camera_on(False)
+
+    @property
+    def motion_detection_enabled(self) -> bool:
+        value = (self.target or {}).get("controls", {}).get("motion_detection")
+        return bool(value) if value is not None else False
+
+    async def async_enable_motion_detection(self) -> None:
+        await self._set_motion_detection(True)
+
+    async def async_disable_motion_detection(self) -> None:
+        await self._set_motion_detection(False)
+
+    async def _set_motion_detection(self, value: bool) -> None:
+        if control_spec(self.coordinator, "motion_detection") is None:
+            raise HomeAssistantError("motion_detection not supported")
+        await self.coordinator.async_set_control(
+            self._target_id, "motion_detection", value)
 
     async def _set_camera_on(self, value: bool) -> None:
         if control_spec(self.coordinator, "camera_on") is None:

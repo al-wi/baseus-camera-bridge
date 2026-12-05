@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0
+
+* **Motion events.** The device reports motion as a `DeviceNotify` with
+  `notifyId: EventThumb`, carrying a pre-signed cloud JPEG of the moment. The
+  app now keeps the last event per camera, downloads the thumbnail straight away
+  (so it outlives the 30-minute URL), serves it at
+  `/api/cameras/<slug>/event.jpg` and reports `last_event` in `/api/state`.
+* The integration gains a `motion` **event entity** per camera (automate on it),
+  a **Last motion** image entity, and uses the event thumbnail as the camera
+  still while nothing is streaming.
+* Camera entities now advertise `ON_OFF` and `motion_detection_enabled`, so
+  `camera.turn_on`/`turn_off` and `camera.enable_motion_detection`/
+  `disable_motion_detection` drive the controls that already existed.
+* Diagnostics: *Download diagnostics* dumps the app state with the token masked.
+
 ## 0.2.7
 
 * New `baseus-bridge listen [--seconds N]` command: prints every message the

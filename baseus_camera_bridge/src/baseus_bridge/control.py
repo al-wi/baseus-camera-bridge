@@ -19,6 +19,8 @@ import asyncio
 import logging
 import time
 
+import aiohttp
+
 from .cloud import Camera, Station
 from .config import Settings
 from .controls import CONTROLS, ControlSpec
@@ -28,6 +30,8 @@ log = logging.getLogger(__name__)
 
 WAKE_WAIT = 15.0       # a sleeping camera can take this long to report in
 WAKE_FRESH = 45.0      # a device seen this recently does not need a wake
+EVENT_DIR = "events"   # /data/events/<slug>.jpg holds the last motion thumbnail
+EVENT_TIMEOUT = 15.0   # the thumbnail URL is a pre-signed S3 GET (30 min)
 # The first write after a long idle has to survive the wake: measured 20-25 s
 # on an N1 Plus, so the reply window has to be wider than the wait.
 REPLY_TIMEOUT = 30.0
@@ -57,6 +61,7 @@ class ControlService:
         self._last_seen: dict[str, float] = {}
         self._pending: dict[int, asyncio.Future] = {}
         self._events: dict[str, asyncio.Event] = {}
+        self._last_event: dict[str, dict] = {}
         self._lock = asyncio.Lock()
         self.seed(stations, cameras)
 
@@ -142,11 +147,65 @@ class ControlService:
         if method == "AppControlReply":
             self._resolve_reply(body)
             return
-        if method == "DeviceNotify" and body.get("notifyId") == "DeviceProperty":
-            payload = body.get("payload") or {}
+        if method != "DeviceNotify":
+            return
+        notify = body.get("notifyId")
+        payload = body.get("payload") or {}
+        if notify == "DeviceProperty":
             state = self._device_state.setdefault(sn, {})
             state.update(payload)
             log.debug("device %s property: %s", sn[-6:], payload)
+            return
+        if notify == "EventThumb":
+            # A motion event: the device sends a pre-signed JPEG of the moment.
+            camera = self._camera_by_sn(payload.get("sn") or sn)
+            if camera is None:
+                log.debug("event for an unknown camera: %s", (payload.get("sn") or sn)[-6:])
+                return
+            asyncio.get_running_loop().create_task(self._store_event(camera, payload))
+
+    def _camera_by_sn(self, sn: str) -> Camera | None:
+        for camera in self.cameras.values():
+            if camera.camera_sn == sn:
+                return camera
+        return None
+
+    async def _store_event(self, camera: Camera, payload: dict) -> None:
+        """Keep the last motion event and its thumbnail for one camera."""
+        created = payload.get("thumb_create")
+        at = (float(created) / 1000) if isinstance(created, (int, float)) else time.time()
+        path = self.settings.data_dir / EVENT_DIR / f"{camera.slug}.jpg"
+        url = payload.get("thumb_url") or ""
+        image = await self._download(url) if url else None
+        if image:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                await asyncio.to_thread(path.write_bytes, image)
+            except OSError as err:
+                log.warning("cannot store the event image for %s: %s", camera.slug, err)
+        self._last_event[camera.camera_sn] = {
+            "at": at,
+            "sn": camera.camera_sn,
+            "channel": payload.get("channel"),
+            "has_image": bool(image) or path.exists(),
+        }
+        log.info("motion event on %s at %.0f", camera.slug, at)
+
+    async def _download(self, url: str) -> bytes | None:
+        timeout = aiohttp.ClientTimeout(total=EVENT_TIMEOUT)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(url) as resp:
+                    if resp.status >= 400:
+                        log.warning("event thumbnail: HTTP %s", resp.status)
+                        return None
+                    return await resp.read()
+        except Exception as err:  # noqa: BLE001 - the event itself still counts
+            log.warning("event thumbnail download failed: %s", err)
+            return None
+
+    def last_event(self, camera: Camera) -> dict | None:
+        return self._last_event.get(camera.camera_sn)
 
     def _resolve_reply(self, body: dict) -> None:
         seq = body.get("seq")

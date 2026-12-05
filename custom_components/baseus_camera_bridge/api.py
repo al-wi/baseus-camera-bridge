@@ -102,6 +102,18 @@ class BaseusBridgeClient:
                                    body.get("message", ""))
             return await resp.json()
 
+    async def async_event_image(self, slug: str) -> bytes | None:
+        """``GET /api/cameras/<slug>/event.jpg``; ``None`` when there is none."""
+        resp = await self._get(f"/api/cameras/{slug}/event.jpg", 10)
+        async with resp:
+            if resp.status == 404:
+                return None
+            if resp.status == 401:
+                raise InvalidAuth("the API token was rejected")
+            if resp.status >= 400:
+                raise CannotConnect(f"HTTP {resp.status} for the event image of {slug}")
+            return await resp.read()
+
     async def async_snapshot(self, slug: str) -> bytes | None:
         """``GET /api/cameras/<slug>/snapshot``; ``None`` when there is none."""
         resp = await self._get(f"/api/cameras/{slug}/snapshot", 10)

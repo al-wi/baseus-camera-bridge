@@ -33,6 +33,7 @@ class FakeControl:
     def __init__(self, cameras: list[Camera]) -> None:
         self.cameras = cameras
         self.values: dict[str, dict] = {}
+        self.events: dict[str, dict] = {}
         self.mode = "ok"
         self.link = "connected"
         self.last_error: str | None = None
@@ -45,6 +46,9 @@ class FakeControl:
 
     def device_state(self, camera: Camera) -> dict:
         return dict(camera.info or {})
+
+    def last_event(self, camera: Camera) -> dict | None:
+        return self.events.get(camera.slug)
 
     def seed(self, stations, cameras) -> None:
         self.cameras = cameras
@@ -200,3 +204,31 @@ async def test_refresh_requires_a_token(aiohttp_client, runtime):
     client = await aiohttp_client(build_app(runtime))
     assert (await client.post("/api/refresh")).status == 401
     assert (await client.post("/api/refresh", headers=AUTH)).status == 202
+
+
+async def test_state_reports_the_last_motion_event(aiohttp_client, runtime):
+    runtime.control.events["front-door"] = {
+        "at": 1796507104.677, "sn": "CAM1", "channel": 0, "has_image": True}
+    client = await aiohttp_client(build_app(runtime))
+    state = await (await client.get("/api/state", headers=AUTH)).json()
+    assert state["cameras"][0]["last_event"]["at"] == 1796507104.677
+    assert state["cameras"][0]["last_event"]["has_image"] is True
+
+
+async def test_event_image_missing(aiohttp_client, runtime):
+    client = await aiohttp_client(build_app(runtime))
+    resp = await client.get("/api/cameras/front-door/event.jpg")
+    assert resp.status == 401
+    resp = await client.get("/api/cameras/front-door/event.jpg", headers=AUTH)
+    assert resp.status == 404
+
+
+async def test_event_image_served(aiohttp_client, runtime):
+    events = runtime.settings.data_dir / "events"
+    events.mkdir(parents=True, exist_ok=True)
+    (events / "front-door.jpg").write_bytes(b"\xff\xd8event")
+    client = await aiohttp_client(build_app(runtime))
+    resp = await client.get("/api/cameras/front-door/event.jpg", headers=AUTH)
+    assert resp.status == 200
+    assert resp.headers["Content-Type"] == "image/jpeg"
+    assert await resp.read() == b"\xff\xd8event"

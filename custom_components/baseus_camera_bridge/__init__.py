@@ -27,6 +27,8 @@ PLATFORMS: list[Platform] = [
     Platform.NUMBER,
     Platform.ALARM_CONTROL_PANEL,
     Platform.SIREN,
+    Platform.EVENT,
+    Platform.IMAGE,
 ]
 
 
