@@ -1,80 +1,108 @@
-"""Tests for the control registry mechanics."""
+"""Tests for the control registry: message payloads, parsing and validation.
+
+Every expected value here was captured from the user's own HomeStation (see
+docs/PROTOCOL.md): the ``state`` samples are the device's real ``child_info`` /
+``DeviceProperty`` payloads, and the payloads are the messages the Baseus app
+itself sends.
+"""
 from __future__ import annotations
 
 import pytest
 
-from baseus_bridge.cloud import Camera, Station
-from baseus_bridge.controls import ControlSpec, set_accepted
+from baseus_bridge.controls import CONTROLS, ControlSpec, spec_for
 
-CAMERA = Camera(
-    name="Front door", slug="front-door", host="10.0.0.2", device_sn="BASE",
-    p2p_password="pw", channel=1, camera_sn="CAM1", station_sn="BASE",
-    is_homebase_child=True,
-)
-STATION = Station(sn="BASE", name="Home", model="H1", host="10.0.0.2", p2p_password="pw")
-
-SWITCH = ControlSpec(key="status_led", level="camera", platform="switch",
-                     set_cmd=329, get_cmd=328)
-SELECT = ControlSpec(key="security_mode", level="station", platform="select",
-                     set_cmd=16, get_cmd=15, options=("home", "away", "disarmed"))
-NUMBER = ControlSpec(key="motion_sensitivity", level="camera", platform="number",
-                     set_cmd=310, get_cmd=312, min=1, max=5, step=1)
+# The device state as reported by the cloud and by DeviceProperty notifications.
+STATE = {
+    "camera_on": 1,
+    "light_status": 0,
+    "NightVisionMode": 2,
+    "PIR": {"pir_state": 1, "pir_sen": 78},
+    "scene_mode": {"mode": 2, "status": 3, "plan": []},
+    "alert_voice": 0,
+}
 
 
-def test_camera_body_uses_channel_and_camera_sn():
-    assert SWITCH.get_body(CAMERA) == {"camera_sn": "CAM1", "channel": 1}
-    assert SWITCH.set_body(CAMERA, True) == {
-        "camera_sn": "CAM1", "channel": 1, "status_led": True}
+def test_registry_covers_the_seven_verified_controls():
+    assert [s.key for s in CONTROLS] == [
+        "security_mode", "camera_on", "motion_detection", "motion_sensitivity",
+        "status_led", "night_vision", "siren",
+    ]
+    assert all(s.level == "camera" for s in CONTROLS)
 
 
-def test_station_body_uses_sn_and_channel_zero():
-    assert SELECT.get_body(STATION) == {"camera_sn": "BASE", "channel": 0}
-    assert SELECT.set_body(STATION, "away") == {
-        "camera_sn": "BASE", "channel": 0, "security_mode": "away"}
+@pytest.mark.parametrize(("key", "state_value"), [
+    ("security_mode", "disarmed"),
+    ("camera_on", True),
+    ("motion_detection", True),
+    ("motion_sensitivity", 78),
+    ("status_led", False),
+    ("night_vision", "turn_off"),
+    ("siren", False),
+])
+def test_parse_maps_device_state_to_api_value(key, state_value):
+    assert spec_for(key).parse(STATE) == state_value
 
 
-def test_switch_validation_and_normalization():
-    SWITCH.validate(True)
-    SWITCH.validate(False)
+@pytest.mark.parametrize(("key", "value", "payload"), [
+    ("security_mode", "away", {"scene_mode": {"mode": 1, "status": 3, "plan": []}}),
+    ("camera_on", False, {"camera_on": 0}),
+    ("motion_detection", False, {"PIR": {"pir_state": 0, "pir_sen": 78}}),
+    ("motion_sensitivity", 55, {"PIR": {"pir_state": 1, "pir_sen": 55}}),
+    ("status_led", True, {"light_status": 1}),
+    ("night_vision", "spotlight_night_vision", {"NightVisionMode": 1}),
+    ("siren", True, {"alert_voice": 1}),
+])
+def test_payload_matches_the_message_the_app_sends(key, value, payload):
+    assert spec_for(key).payload(value, STATE) == payload
+
+
+def test_payload_preserves_sibling_fields_of_a_shared_object():
+    state = {"PIR": {"pir_state": 0, "pir_sen": 30}}
+    assert spec_for("motion_sensitivity").payload(90, state) == {
+        "PIR": {"pir_state": 0, "pir_sen": 90}}
+    assert spec_for("motion_detection").payload(True, state) == {
+        "PIR": {"pir_state": 1, "pir_sen": 30}}
+
+
+def test_payload_without_previous_state_still_has_the_shared_object():
+    assert spec_for("motion_detection").payload(True, {}) == {"PIR": {"pir_state": 1}}
+
+
+def test_unknown_device_values_parse_as_none():
+    assert spec_for("night_vision").parse({"NightVisionMode": 9}) is None
+    assert spec_for("security_mode").parse({"scene_mode": {"mode": 7}}) is None
+    assert spec_for("camera_on").parse({}) is None
+    assert spec_for("motion_sensitivity").parse({"PIR": {"pir_sen": "?"}}) is None
+
+
+def test_validate_rejects_wrong_types_and_ranges():
     with pytest.raises(ValueError):
-        SWITCH.validate("yes")
-    assert SWITCH.normalize(1) is True
-    assert SWITCH.normalize(0) is False
-
-
-def test_select_rejects_unknown_option():
-    SELECT.validate("home")
+        spec_for("status_led").validate("yes")
     with pytest.raises(ValueError):
-        SELECT.validate("vacation")
-    assert SELECT.normalize("away") == "away"
+        spec_for("night_vision").validate("night_vision")  # not an option
+    with pytest.raises(ValueError):
+        spec_for("security_mode").validate("vacation")
+    with pytest.raises(ValueError):
+        spec_for("motion_sensitivity").validate(101)
+    with pytest.raises(ValueError):
+        spec_for("motion_sensitivity").validate(-1)
+    with pytest.raises(ValueError):
+        spec_for("motion_sensitivity").validate(True)
+    spec_for("motion_sensitivity").validate(0)
+    spec_for("motion_sensitivity").validate(100)
+    spec_for("night_vision").validate("b_w_night_vision")
+    spec_for("status_led").validate(True)
 
 
-def test_number_range_is_enforced():
-    NUMBER.validate(1)
-    NUMBER.validate(5)
-    assert NUMBER.normalize(3) == 3
-    for bad in (0, 6, "3", True):
-        with pytest.raises(ValueError):
-            NUMBER.validate(bad)
-
-
-def test_parse_reads_the_control_key():
-    assert SWITCH.parse({"status_led": 1, "result": "ok"}) == 1
-    assert SWITCH.parse({"result": "ok"}) is None
-
-
-def test_set_accepted_predicate():
-    assert set_accepted({"result": "ok", "code": 0}) is True
-    assert set_accepted({"result": "success"}) is True
-    assert set_accepted({"code": 0}) is True
-    assert set_accepted({"result": "fail", "code": 0}) is False
-    assert set_accepted({"result": "ok", "code": -9999}) is False
-    assert set_accepted({}) is False
-    assert set_accepted("not a dict") is False
-
-
-def test_spec_as_dict_is_json_ready():
-    assert SELECT.as_dict() == {
-        "key": "security_mode", "level": "station", "platform": "select",
-        "options": ["home", "away", "disarmed"], "min": None, "max": None, "step": 1,
+def test_as_dict_is_json_ready():
+    assert spec_for("night_vision").as_dict() == {
+        "key": "night_vision", "level": "camera", "platform": "select",
+        "options": ["b_w_night_vision", "spotlight_night_vision", "turn_off"],
+        "min": None, "max": None, "step": 1,
     }
+
+
+def test_number_bounds_come_from_the_device():
+    spec: ControlSpec = spec_for("motion_sensitivity")
+    assert (spec.min, spec.max, spec.step) == (0, 100, 1)
+    assert spec.normalize(78) == 78

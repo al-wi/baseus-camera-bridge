@@ -18,7 +18,7 @@ auto-discovered by Supervisor.
 |---|---|
 | `baseus_camera_bridge/` | Home Assistant app (Supervisor). Cloud discovery, P2P bridge, MediaMTX, local control API on port 8780. |
 | `custom_components/baseus_camera_bridge/` | HACS integration. Cameras, battery/Wi-Fi/firmware sensors, connectivity, and the control entities. |
-| `docs/PROTOCOL.md` | The verified local P2P command catalog (command IDs, bodies, value enums). |
+| `docs/PROTOCOL.md` | The verified device protocol and control catalog (message shapes, values, evidence). |
 
 Live view fixes over earlier bridges:
 
@@ -30,6 +30,13 @@ Live view fixes over earlier bridges:
 * `DrwReorder` repairs retransmits/reordering before reassembly.
 * `FrameWriter` drops to the next keyframe instead of blocking the event loop.
 * `-use_wallclock_as_timestamps 1` + `-fflags +genpts` for ffmpeg.
+
+Controls — security mode, camera on/off, motion detection, motion sensitivity,
+status light, night vision and the alarm voice — go over **Baseus's MQTT broker**,
+which is the transport the Baseus app itself uses; the local P2P write commands
+are acknowledged and then ignored by the HomeStation (measured, see
+[docs/PROTOCOL.md](docs/PROTOCOL.md)). Controls therefore need the Baseus cloud,
+while live view stays fully local.
 
 ## Install the app
 

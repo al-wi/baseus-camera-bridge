@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.0
+
+* **Controls work.** Every setting is applied over Baseus's MQTT broker — the
+  transport the Baseus app itself uses — after verifying all seven controls on
+  real hardware: security mode, camera on/off, motion detection, motion
+  sensitivity, status light, night vision and the alarm voice.
+  See [../docs/PROTOCOL.md](../docs/PROTOCOL.md).
+* Sleeping battery cameras are woken with a `WatchDevice` message before a write,
+  and every write is confirmed against the device's own reply.
+* The local P2P write commands are acknowledged but ignored by this firmware;
+  they are no longer used (documented with the measurements in PROTOCOL.md).
+* Wi-Fi signal is reported as a percentage again: these cameras send dBm
+  (`-72`), which was previously clamped to `0`.
+* Battery, charging and Wi-Fi come from the device's live MQTT notifications
+  instead of only the cloud snapshot.
+* API: `503 control_unavailable` replaces `503 station_unavailable`.
+
 ## 0.1.0
 
 * First release: Baseus cloud discovery, local P2P bridge with the live-view

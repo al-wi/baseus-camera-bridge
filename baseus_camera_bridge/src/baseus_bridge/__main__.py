@@ -27,11 +27,11 @@ from .api import API_PORT, Runtime, build_app
 from .capture import decode_capture
 from .cloud import BaseusCloud, CloudError, camera_record
 from .config import Settings, instance_id, load_settings
+from .control import ControlService
 from .discovery import send_discovery
 from .mediamtx import MediaMtx, write_config
 from .redact import redact
 from .session import connect
-from .station import StationControl
 
 log = logging.getLogger("baseus_bridge")
 
@@ -99,10 +99,8 @@ async def _refresh_loop(settings: Settings, runtime: Runtime, mtx: MediaMtx) -> 
         new = [c.slug for c in cameras]
         _write_cameras(settings, cameras)
         runtime.cameras = cameras
-        for station in stations:
-            ctrl = runtime.stations.get(station.sn)
-            if ctrl is not None:
-                ctrl.update_cameras([c for c in cameras if c.station_sn == station.sn])
+        runtime.stations = stations
+        runtime.control.seed(stations, cameras)
         if new != old:
             log.info("camera set changed (%s -> %s); restarting MediaMTX", old, new)
             write_config(settings, cameras)
@@ -137,12 +135,8 @@ async def _serve() -> int:
     mtx = MediaMtx(config_path)
     await mtx.start()
 
-    controls: dict[str, StationControl] = {}
-    for station in stations:
-        ctrl = StationControl(
-            station, [c for c in cameras if c.station_sn == station.sn], settings)
-        ctrl.start()
-        controls[station.sn] = ctrl
+    control = ControlService(settings, stations, cameras)
+    await control.start()
 
     iid = instance_id(settings.data_dir)
 
@@ -150,12 +144,10 @@ async def _serve() -> int:
         stations_, cameras_ = await asyncio.to_thread(_discover, settings)
         _write_cameras(settings, cameras_)
         runtime.cameras = cameras_
-        for station in stations_:
-            ctrl = runtime.stations.get(station.sn)
-            if ctrl is not None:
-                ctrl.update_cameras([c for c in cameras_ if c.station_sn == station.sn])
+        runtime.stations = stations_
+        control.seed(stations_, cameras_)
 
-    runtime = Runtime(settings, iid, cameras, controls, refresh)
+    runtime = Runtime(settings, iid, cameras, stations, control, refresh)
 
     app = build_app(runtime)
     runner = web.AppRunner(app)
@@ -173,8 +165,7 @@ async def _serve() -> int:
         return 1
     finally:
         refresher.cancel()
-        for ctrl in controls.values():
-            await ctrl.stop()
+        await control.stop()
         await runner.cleanup()
 
 

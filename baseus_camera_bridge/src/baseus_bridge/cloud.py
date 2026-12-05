@@ -86,6 +86,8 @@ class Camera:
     model: str = ""
     online: bool = True
     is_homebase_child: bool = False
+    product_id: str = ""  # device product code, needed to address MQTT messages
+    wake_key: str = ""    # wake key of the base, used to wake a sleeping camera
     info: dict = field(default_factory=dict)
 
     def redacted(self) -> dict:
@@ -104,6 +106,8 @@ class Station:
     p2p_password: str
     did: str = ""
     online: bool = True
+    product_id: str = ""
+    wake_key: str = ""
     info: dict = field(default_factory=dict)
 
     def redacted(self) -> dict:
@@ -295,7 +299,9 @@ class BaseusCloud:
             stations.append(Station(
                 sn=device_sn, name=dev_name, model=dev.get("device_model") or "",
                 host=host, p2p_password=p2p_password, did=device_did,
-                online=bool(dev.get("online_status", 1)), info=info,
+                online=bool(dev.get("online_status", 1)),
+                product_id=dev.get("product_id") or "",
+                wake_key=plat.get("wake_key") or "", info=info,
             ))
 
             if channels:  # HomeStation with paired cameras
@@ -311,6 +317,8 @@ class BaseusCloud:
                         station_sn=device_sn, device_did=device_did,
                         model=ch.get("model") or "",
                         online=online, is_homebase_child=True,
+                        product_id=child.get("child_product_id") or "",
+                        wake_key=plat.get("wake_key") or "",
                         info=(child.get("child_info") or {})
                         | (child.get("child_extend") or {}),
                     ))
@@ -321,7 +329,8 @@ class BaseusCloud:
                     channel=0, camera_sn=device_sn, station_sn=device_sn,
                     device_did=device_did, model=dev.get("device_model") or "",
                     online=bool(dev.get("online_status", 1)), is_homebase_child=False,
-                    info=info,
+                    product_id=dev.get("product_id") or "",
+                    wake_key=plat.get("wake_key") or "", info=info,
                 ))
         return stations, cams
 
@@ -377,13 +386,30 @@ def _as_bool(info: dict, keys: tuple[str, ...]) -> bool | None:
     return bool(val)
 
 
+def _wifi_percent(info: dict) -> int | None:
+    """Wi-Fi quality as 0-100.
+
+    These cameras report ``wifi_signal`` in dBm (``-72``), while the older
+    firmware reported a percentage; accept both, mapping dBm with the usual
+    -50 dBm = 100% / -100 dBm = 0% scale.
+    """
+    val = _leaf(info, ("wifi_signal", "wifi_strength", "wifi_quality",
+                       "signal_level", "wifi_level"))
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    if num <= 0:
+        return int(max(0.0, min(100.0, round(2 * (num + 100)))))
+    return int(max(0.0, min(100.0, round(num))))
+
+
 def telemetry(info: dict) -> dict:
     """Battery / Wi-Fi / firmware / charging from a camera's cloud ``info``."""
     return {
         "battery": _as_int(info, ("electricity", "battery", "battery_percent",
                                   "power", "elec", "quantity"), 0, 100),
-        "wifi_signal": _as_int(info, ("wifi_strength", "wifi_quality",
-                                      "signal_level", "wifi_level"), 0, 100),
+        "wifi_signal": _wifi_percent(info),
         "firmware": _as_str(info, ("sw_version", "firmware", "fw_version",
                                    "version", "soft_version")),
         "charging": _as_bool(info, ("charge_state",)),

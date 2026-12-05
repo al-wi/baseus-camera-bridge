@@ -1,11 +1,12 @@
 [project]
 name = "baseus-bridge"
-version = "0.1.0"
+version = "0.2.0"
 description = "Baseus Security camera P2P bridge: live view + local control API"
 requires-python = ">=3.13"
 dependencies = [
   "aiopppp==0.2.3",
   "aiohttp>=3.10",
+  "paho-mqtt>=2.1",
   "pycryptodome>=3.20",
   "requests>=2.31",
 ]

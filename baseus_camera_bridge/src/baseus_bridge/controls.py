@@ -1,62 +1,67 @@
-"""Registry of the local P2P controls exposed by the app and the integration.
+"""Registry of the device controls, and how each maps onto an MQTT message.
 
-Each entry maps one user-facing control onto the XM command pair the Baseus app
-uses. A control is added to :data:`CONTROLS` only after it has been verified on
-real hardware -- GET returns the value shown in the app, SET changes it, and a
-read-back confirms it. Everything verified is documented in ``docs/PROTOCOL.md``.
+Every entry was verified against the user's own HomeStation: the message below
+was published, the device answered ``AppControlReply`` echoing the new value,
+and a ``DeviceProperty`` notification (and the cloud's ``child_info``) agreed.
+See ``docs/PROTOCOL.md`` for the evidence.
+
+The device state lives in one flat JSON object per device, in exactly the shape
+the device and the cloud use, e.g.::
+
+    {"camera_on": 1, "light_status": 0, "NightVisionMode": 0,
+     "PIR": {"pir_state": 1, "pir_sen": 78},
+     "scene_mode": {"mode": 0, "status": 3, "plan": []},
+     "alert_voice": 0}
+
+``path`` says where a control's value sits in that object; ``payload`` builds
+the message from the same object, so a control that shares an object with
+another (``PIR``, ``scene_mode``) preserves its sibling fields.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Literal
 
-from .cloud import Camera, Station
-
-Level = Literal["station", "camera"]
+Level = Literal["camera"]
 Platform = Literal["alarm_control_panel", "switch", "select", "number", "siren"]
-
-
-def _sn(target: Camera | Station) -> str:
-    return target.camera_sn if isinstance(target, Camera) else target.sn
-
-
-def _channel(target: Camera | Station) -> int:
-    return target.channel if isinstance(target, Camera) else 0
 
 
 @dataclass(frozen=True)
 class ControlSpec:
-    """One control: how to read it, how to write it, and how to name it.
-
-    ``set_cmd`` comes first because dataclass fields without a default cannot
-    follow fields with one; the public field names are the ones in the docs.
-    """
-
     key: str
     level: Level
     platform: Platform
-    set_cmd: int
-    get_cmd: int | None = None
+    path: tuple[str, ...]              # where the value lives in the device state
     options: tuple[str, ...] = ()      # select / alarm values, as string names
+    option_values: tuple[int, ...] = ()  # the device's numbers for those names
     min: int | None = None             # number
     max: int | None = None             # number
     step: int = 1                      # number
 
-    # --- request bodies ---
-    def get_body(self, target) -> dict:
-        return {"camera_sn": _sn(target), "channel": _channel(target)}
-
-    def set_body(self, target, value) -> dict:
-        return self.get_body(target) | {self.key: self.normalize(value)}
-
     # --- values ---
-    def normalize(self, value):
-        """Coerce an API value to the type the device expects."""
+    def normalize(self, value) -> int:
+        """API value -> the number the device expects."""
         if self.platform in ("switch", "siren"):
-            return bool(value)
+            return 1 if value else 0
         if self.platform == "number":
             return int(value)
-        return str(value)
+        return self.option_values[self.options.index(str(value))]
+
+    def denormalize(self, raw):
+        """Device value -> API value."""
+        if raw is None:
+            return None
+        if self.platform in ("switch", "siren"):
+            return bool(raw)
+        if self.platform == "number":
+            try:
+                return int(raw)
+            except (TypeError, ValueError):
+                return None
+        try:
+            return self.options[self.option_values.index(int(raw))]
+        except (ValueError, IndexError):
+            return None
 
     def validate(self, value) -> None:
         if self.platform in ("switch", "siren"):
@@ -74,13 +79,25 @@ class ControlSpec:
         if value not in self.options:
             raise ValueError(f"{self.key} must be one of {', '.join(self.options)}")
 
-    def parse(self, resp: dict):
-        """Device JSON response -> API value."""
-        return resp.get(self.key)
+    # --- device state <-> message ---
+    def parse(self, state: dict):
+        """Read the control out of a device state / notification payload."""
+        node = state
+        for part in self.path:
+            if not isinstance(node, dict) or part not in node:
+                return None
+            node = node[part]
+        return self.denormalize(node)
 
-    def cloud_value(self, info: dict):
-        """Fallback value from the cloud's ``child_info``/``device_info``."""
-        return None
+    def payload(self, value, state: dict) -> dict:
+        """Build the AppControl payload, keeping sibling fields of the object."""
+        device_value = self.normalize(value)
+        if len(self.path) == 1:
+            return {self.path[0]: device_value}
+        head, field = self.path[0], self.path[-1]
+        obj = dict(state.get(head) or {})
+        obj[field] = device_value
+        return {head: obj}
 
     def as_dict(self) -> dict:
         return {
@@ -90,24 +107,26 @@ class ControlSpec:
         }
 
 
-def set_accepted(resp: dict) -> bool:
-    """Success predicate for a SET response.
-
-    Replaced by the exact shape verified in Phase B; until then: the envelope
-    must report success and a zero code.
-    """
-    if not isinstance(resp, dict) or ("result" not in resp and "code" not in resp):
-        return False
-    ok = str(resp.get("result", "ok")).lower() in ("ok", "success", "0")
-    try:
-        code = int(resp.get("code", 0) or 0)
-    except (TypeError, ValueError):
-        return False
-    return ok and code == 0
-
-
-# Every control is added here once it is verified on hardware.
-CONTROLS: tuple[ControlSpec, ...] = ()
+# Verified on hardware: HomeStation H1 (S1UA00) + N1 Plus cameras (S0ST00).
+CONTROLS: tuple[ControlSpec, ...] = (
+    ControlSpec(
+        "security_mode", "camera", "alarm_control_panel", ("scene_mode", "mode"),
+        options=("home", "away", "disarmed"), option_values=(0, 1, 2),
+    ),
+    ControlSpec("camera_on", "camera", "switch", ("camera_on",)),
+    ControlSpec("motion_detection", "camera", "switch", ("PIR", "pir_state")),
+    ControlSpec(
+        "motion_sensitivity", "camera", "number", ("PIR", "pir_sen"),
+        min=0, max=100, step=1,
+    ),
+    ControlSpec("status_led", "camera", "switch", ("light_status",)),
+    ControlSpec(
+        "night_vision", "camera", "select", ("NightVisionMode",),
+        options=("b_w_night_vision", "spotlight_night_vision", "turn_off"),
+        option_values=(0, 1, 2),
+    ),
+    ControlSpec("siren", "camera", "switch", ("alert_voice",)),
+)
 
 
 def specs(platform: Platform | None = None) -> tuple[ControlSpec, ...]:
@@ -120,15 +139,10 @@ def spec_for(key: str) -> ControlSpec | None:
     return next((s for s in CONTROLS if s.key == key), None)
 
 
-def specs_by_cmd() -> dict[int, ControlSpec]:
-    """Map every GET/SET command id to its spec (for push handling)."""
-    out: dict[int, ControlSpec] = {}
-    for spec in CONTROLS:
-        out[spec.set_cmd] = spec
-        if spec.get_cmd is not None:
-            out[spec.get_cmd] = spec
-    return out
+def state_for(spec: ControlSpec, state: dict):
+    """Convenience wrapper so callers do not need to know about ``parse``."""
+    return spec.parse(state)
 
 
-__all__ = ["CONTROLS", "ControlSpec", "Platform", "Level", "set_accepted",
-           "spec_for", "specs", "specs_by_cmd"]
+__all__ = ["CONTROLS", "ControlSpec", "Level", "Platform", "spec_for", "specs",
+           "state_for"]

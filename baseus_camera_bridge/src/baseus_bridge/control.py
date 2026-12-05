@@ -1,0 +1,232 @@
+"""Control service: writes and reads device state over Baseus's MQTT broker.
+
+One MQTT client serves the whole account. State per device is the flat JSON
+object the device itself uses (``camera_on``, ``PIR``, ``light_status``,
+``NightVisionMode``, ``scene_mode``, ``alert_voice``), seeded from the cloud's
+``child_info`` and kept fresh by ``DeviceProperty`` notifications.
+
+Writing a setting is three steps, all of them load-bearing:
+
+  1. Wake the camera. Battery cameras sleep; without a ``WatchDevice`` wake a
+     command is accepted by nobody and never answered.
+  2. Publish the ``AppControl`` message for the camera's SN.
+  3. Wait for ``AppControlReply`` with our sequence number. It carries the
+     value the device actually applied, which is the read-back.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+
+from .cloud import Camera, Station
+from .config import Settings
+from .controls import CONTROLS, ControlSpec
+from .mqtt import BaseusMqtt, MqttError, MqttParams, fetch_params
+
+log = logging.getLogger(__name__)
+
+WAKE_WAIT = 6.0        # seconds to give a camera to wake up before sending
+WAKE_FRESH = 45.0      # a device seen this recently does not need a wake
+REPLY_TIMEOUT = 20.0   # the first reply after a wake is the slow one
+
+
+class ControlNotApplied(RuntimeError):
+    """The device refused the write, or applied something else."""
+
+
+class ControlUnavailable(RuntimeError):
+    """No control link (MQTT) to the Baseus broker."""
+
+
+class ControlService:
+    """MQTT control link + cached device state for every camera."""
+
+    def __init__(self, settings: Settings, stations: list[Station],
+                 cameras: list[Camera]):
+        self.settings = settings
+        self.stations = {s.sn: s for s in stations}
+        self.cameras = {c.slug: c for c in cameras}
+        self.client: BaseusMqtt | None = None
+        self.link = "connecting"
+        self.last_error: str | None = None
+        self._device_state: dict[str, dict] = {}
+        self._last_seen: dict[str, float] = {}
+        self._pending: dict[int, asyncio.Future] = {}
+        self._events: dict[str, asyncio.Event] = {}
+        self._lock = asyncio.Lock()
+        self.seed(stations, cameras)
+
+    # --- lifecycle ---
+    def seed(self, stations: list[Station], cameras: list[Camera]) -> None:
+        """(Re)seed device state from the cloud's device list.
+
+        Live MQTT values win: the cloud snapshot can be older than the last
+        ``DeviceProperty`` notification, so only unknown keys are filled in.
+        """
+        self.stations = {s.sn: s for s in stations}
+        self.cameras = {c.slug: c for c in cameras}
+        for cam in cameras:
+            state = self._device_state.setdefault(cam.camera_sn, {})
+            for key, value in (cam.info or {}).items():
+                state.setdefault(key, value)
+
+    async def start(self) -> None:
+        """Fetch the broker endpoint and connect. Failures are reported, not fatal."""
+        try:
+            params: MqttParams = await asyncio.to_thread(self._fetch_params)
+        except Exception as err:  # noqa: BLE001 - the app keeps serving video
+            self.link = "error"
+            self.last_error = f"mqtt parameters: {err}"
+            log.warning("control link unavailable: %s", err)
+            return
+        self.client = BaseusMqtt(params, loop=asyncio.get_running_loop(),
+                                 on_message=self._on_message)
+        self.client.start()
+        if not await asyncio.to_thread(self.client.wait_connected):
+            self.link = "error"
+            self.last_error = f"cannot connect to {params.url}"
+            log.warning("control link unavailable: %s", self.last_error)
+            return
+        self.link = "connected"
+        self.last_error = None
+        log.info("control link up via %s", params.url)
+
+    def _fetch_params(self) -> MqttParams:
+        from .cloud import BaseusCloud
+
+        cloud = BaseusCloud(self.settings.account, self.settings.password,
+                            self.settings.region, self.settings.country_code)
+        cloud.login()
+        return fetch_params(cloud)
+
+    async def stop(self) -> None:
+        if self.client is not None:
+            await asyncio.to_thread(self.client.stop)
+            self.client = None
+        self.link = "error"
+        self.last_error = "stopped"
+
+    # --- state ---
+    def device_state(self, camera: Camera) -> dict:
+        return self._device_state.get(camera.camera_sn, {})
+
+    def controls(self, camera: Camera) -> dict:
+        """Current value of every control on one camera (None when unknown)."""
+        state = self.device_state(camera)
+        out = {}
+        for spec in CONTROLS:
+            value = spec.parse(state)
+            if value is not None:
+                out[spec.key] = value
+        return out
+
+    def state(self) -> dict:
+        return {"control_session": self.link, "last_error": self.last_error}
+
+    # --- incoming ---
+    def _on_message(self, body: dict) -> None:
+        method = body.get("method")
+        sn = ((body.get("expands") or {}).get("sn") or "")
+        if sn:
+            self._last_seen[sn] = time.monotonic()
+            event = self._events.get(sn)
+            if event is not None:
+                event.set()
+        if method == "AppControlReply":
+            self._resolve_reply(body)
+            return
+        if method == "DeviceNotify" and body.get("notifyId") == "DeviceProperty":
+            payload = body.get("payload") or {}
+            state = self._device_state.setdefault(sn, {})
+            state.update(payload)
+            log.debug("device %s property: %s", sn[-6:], payload)
+
+    def _resolve_reply(self, body: dict) -> None:
+        seq = body.get("seq")
+        try:
+            future = self._pending.get(int(seq))
+        except (TypeError, ValueError):
+            future = None
+        if future is not None and not future.done():
+            future.set_result(body)
+        else:
+            log.debug("unsolicited reply seq=%s payload=%s", seq, body.get("payload"))
+
+    # --- writing ---
+    async def set(self, camera: Camera, spec: ControlSpec, value):
+        """Apply one control and confirm it, returning the applied API value."""
+        spec.validate(value)
+        wanted = spec.normalize(value)
+        state = self.device_state(camera)
+        payload = spec.payload(value, state)
+        async with self._lock:
+            reply = await self._request(camera, payload)
+        result = reply.get("result", True)
+        if result is False:
+            raise ControlNotApplied(
+                f"device rejected {spec.key}={wanted}: "
+                f"code={reply.get('code')} {reply.get('msg') or ''}".strip())
+        applied = reply.get("payload") or {}
+        if applied:
+            state.update(applied)
+            got = spec.parse(applied)
+            if got is not None and got != spec.denormalize(wanted):
+                raise ControlNotApplied(
+                    f"{spec.key} read back as {got!r}, wanted "
+                    f"{spec.denormalize(wanted)!r}")
+        else:
+            # An empty reply means "accepted", but the device did not echo the
+            # value; trust it only because the same message shape is verified.
+            state.update(spec.payload(value, state))
+        log.info("set %s=%s on %s", spec.key, wanted, camera.slug)
+        return spec.denormalize(wanted)
+
+    async def _request(self, camera: Camera, payload: dict) -> dict:
+        client = self._require_client()
+        await self._wake(camera)
+        seq = client.next_seq()
+        future: asyncio.Future = asyncio.get_running_loop().create_future()
+        self._pending[seq] = future
+        try:
+            await asyncio.to_thread(
+                client.publish_control, camera.camera_sn, payload,
+                camera.product_id, "", seq)
+            return await asyncio.wait_for(future, REPLY_TIMEOUT)
+        except TimeoutError:
+            raise ControlNotApplied(
+                f"{camera.slug} did not answer within {REPLY_TIMEOUT:.0f}s"
+            ) from None
+        finally:
+            self._pending.pop(seq, None)
+
+    async def _wake(self, camera: Camera) -> None:
+        """Send WatchDevice when the camera has been quiet for a while."""
+        seen = self._last_seen.get(camera.camera_sn, 0.0)
+        if time.monotonic() - seen < WAKE_FRESH:
+            return
+        if not camera.wake_key:
+            return
+        client = self._require_client()
+        event = asyncio.Event()
+        self._events[camera.camera_sn] = event
+        try:
+            await asyncio.to_thread(client.publish_wake, camera.camera_sn,
+                                    camera.product_id, camera.wake_key)
+            log.debug("woke %s", camera.slug)
+            try:
+                await asyncio.wait_for(event.wait(), WAKE_WAIT)
+            except TimeoutError:
+                log.debug("%s did not report after the wake; sending anyway",
+                          camera.slug)
+        finally:
+            self._events.pop(camera.camera_sn, None)
+
+    def _require_client(self) -> BaseusMqtt:
+        if self.client is None or not self.client.connected.is_set():
+            raise ControlUnavailable(
+                self.last_error or "not connected to the Baseus MQTT broker")
+        return self.client
+
+
+__all__ = ["ControlNotApplied", "ControlService", "ControlUnavailable", "MqttError"]

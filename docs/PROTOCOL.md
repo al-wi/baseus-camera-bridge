@@ -1,0 +1,218 @@
+# Baseus Security: transports and verified controls
+
+Everything below was established two ways:
+
+1. **Static**: the Baseus Android app `com.baseus.security.ipc` **1.15.0** was
+   decompiled with jadx (`com/xm/sdk/struct/APPToDevS.java`,
+   `com/xm/sdk/apis/XMStreamComCtrl.java`, `com/xm/xm_mqtt/*`,
+   `com/baseus/*`). Only facts are recorded here; no decompiled code is
+   redistributed.
+2. **Live**: every message shape in the control table was published to a real
+   **H1 HomeStation (`S1UA00`)** with two **N1 Plus (`S0ST00`)** cameras, and the
+   device's answer plus the cloud's own state were checked.
+
+## 1. Transports
+
+| Transport | Used for | Endpoint |
+|---|---|---|
+| Baseus auth-gw | account login → token | `https://baseus-<region>-auth-gw.baseussecurity.com` |
+| XM open platform | device list, MQTT parameters | host from `https://root.xmitech.net/v1/api/app/host` |
+| PPPP (UDP) | live video, XM command channel | HomeStation LAN IP, port 32108 for discovery |
+| MQTT over TLS | **all device controls** | host from `Action: GetUserMQTTS`, port 8883 |
+
+### 1.1 Cloud
+
+* `POST /api/auth/account/login` — RSA(PKCS#1 v1.5) password, `sign =
+  "ipc#CElYvAkK#" + sha1(SIGN_SALT + md5(body).upper() + ts)`.
+* `Action: GetUserDeviceList` → devices, `child_list`, `p2p_password`,
+  `lan`, `child_info` (the device state the cloud last saw).
+* `Action: GetUserMQTTS` → `{host, port, username, password, client_id, publish,
+  subscribe}`; `publish`/`subscribe` are `sys/sdk/{publish,subscribe}/<account>`.
+  `Action: GetMQTTWakeSDK` returns the same shape for a wake-only client.
+* The cloud is **read-only for this device family**: writes are rejected with
+  `code -9999`. It is used only for discovery and telemetry.
+
+### 1.2 PPPP + XM command channel (live video)
+
+* 24-byte little-endian XM header, magic `0x55AA55AA` (app→device) /
+  `0x55BB55BB` (device→app); payload AES-ECB with `md5(p2p_password+"xmitech")`.
+* Login is command 1 with `auth = md5(sn:random:p2p_password)`.
+* Live view on a HomeStation child: command 390 (select the channel), then
+  command 2 (open video); `streamType` 0 = HD, 1 = SD.
+* Keep-alives, all required (see the app's README): PPPP `P2PAlive` every 2 s,
+  XM heartbeat command 2001 every 3 s, and DRW ACKs sent straight from the
+  socket callback.
+
+### 1.3 MQTT (controls)
+
+```
+ssl://<host>:8883, client_id from GetUserMQTTS, clean session, keepalive 60
+subscribe: sys/sdk/subscribe/<account>
+publish:   sys/sdk/publish/<account>          qos 1
+```
+
+Control message (this is the app's own `p.a(null, "AppControl", expands, payload)`):
+
+```json
+{"method": "AppControl",
+ "expands": {"sn": "<camera sn>", "productId": "<child_product_id>", "expire": <now_ms + 20000>},
+ "payload": {"camera_on": 0},
+ "seq": "7"}
+```
+
+Wake message (the app's `wakeupMode`; required before a battery camera answers):
+
+```json
+{"method": "Action", "actionId": "WatchDevice",
+ "expands": {"productId": "<child_product_id>", "sn": "<camera sn>", "wake_key": "<base wake_key>"},
+ "payload": {"timestamp": <now_ms>, "mode": 1},
+ "seq": "3"}
+```
+
+Answers arrive on the subscribe topic:
+
+```json
+{"method": "AppControlReply", "seq": "7", "result": true, "code": 0,
+ "payload": {"camera_on": 0},
+ "expands": {"sn": "<camera sn>", "product": "QRTHWZRICN", "tenant": "..."},
+ "timestamp": 1796492840581}
+```
+
+and the device also pushes state changes:
+
+```json
+{"method": "DeviceNotify", "notifyId": "DeviceProperty",
+ "payload": {"PIR": {"pir_state": 0, "pir_sen": 78}},
+ "expands": {"sn": "<camera sn>", "product": "QRTHWZRICN"}}
+```
+
+Other notify ids seen: `OnlineStatus`
+(`{"online_status": 1, "last_status_time": …}`).
+
+Rejection looks like `{"result": false, "code": 200001, "msg": "do not support
+thing!"}` — that is what the HomeStation answers when a *camera* message is
+addressed to the base.
+
+## 2. Verified controls
+
+All seven are **camera level**: the message is addressed to the camera's SN and
+the camera's `child_product_id` (`QRTHWZRICN` for the N1 Plus). `PIR` and
+`scene_mode` are objects, so a write sends the whole object with the sibling
+fields preserved.
+
+| Key | Platform | Message payload | Values | Read-back |
+|---|---|---|---|---|
+| `security_mode` | `alarm_control_panel` | `{"scene_mode": {"mode": m, "status": s, "plan": [...]}}` | `0` home, `1` away, `2` disarmed | reply echoes the object |
+| `camera_on` | `switch` | `{"camera_on": 0\|1}` | bool | reply echoes `camera_on` |
+| `motion_detection` | `switch` | `{"PIR": {"pir_state": 0\|1, "pir_sen": n}}` | bool | reply echoes `PIR` |
+| `motion_sensitivity` | `number` | `{"PIR": {"pir_sen": n, "pir_state": s}}` | `0`–`100`, step 1 | reply echoes `PIR` |
+| `status_led` | `switch` | `{"light_status": 0\|1}` | bool | reply echoes `light_status` |
+| `night_vision` | `select` | `{"NightVisionMode": n}` | `0` B&W, `1` spotlight, `2` off | reply echoes `NightVisionMode` |
+| `siren` | `switch` | `{"alert_voice": 0\|1}` | bool | reply echoes `alert_voice` |
+
+Notes and evidence:
+
+* `mode` values come from the app: `SecurityModeSettingsFragment` labels `0` as
+  "Home" and `1` as "Away"; `Q.java` labels `2` as "Disarmed" and `3` as a
+  schedule ("Schedule mode"); `NightVisionType` is `BW_MODE(0)`,
+  `SPOTLIGHT_MODE(1)`, `TURNOFF(2)`, and the app's dialog strings are "B&W Night
+  Vision", "Spotlight Night Vision", "Turn Off".
+* `status` and `plan` are copied from the device's current `scene_mode`
+  (`{"mode":0,"plan":[],"status":3}`) — the app does the same
+  (`SceneModeParameter` from the cloud bean). Mode `3` (schedule) is **not**
+  shipped: it needs a schedule plan and was not verified.
+* `siren` is `alert_voice`, the live view's alarm toggle
+  (`LiveViewModel.y()` → `sendAppControl(expands, 90005, {"alert_voice": i})`).
+  Its *audible* effect was not triggered (no consent); the write/read-back pair
+  was verified.
+* Wake behaviour: after a few minutes idle a battery camera stops answering. The
+  service sends `WatchDevice` first and waits up to 6 s; without it a write gets
+  no reply at all. A write is only re-woken when the device has been quiet for
+  45 s.
+* Latency: 1–3 s warm, up to ~8 s for the first write after a wake.
+* Read-back: the `AppControlReply` payload is authoritative. When it is empty
+  (`{}`) the write is accepted but not echoed; when it is non-empty the value is
+  compared against the request and a mismatch raises `not_applied`.
+
+## 3. PPPP command catalog (reference)
+
+Constants from `com/xm/sdk/struct/APPToDevS.java` (id ≥ 15), with the bodies from
+`XMStreamComCtrl`:
+
+| Command | ID | Body |
+|---|---|---|
+| `GET/SET_SCENE_MODE` | 15 / 16 | `{camera_sn, channel}` / `+ {scene_mode, camera_scene:[{camera_sn, record_state, push_state, camera_alarm_state, base_alarm_state}]}` |
+| `SET_CAMERA_ON` / `GET_CAMERA_OFF` | 17 / 18 | `+ {camera_on: 0\|1}` |
+| `GET/SET_CAMERA_WORK_MODE` | 24 / 25 | `+ {work_mode}` |
+| `SET_CAMERA_SPOTLIGHT_CTRL` / `SET_CAMERA_SPOTLIGHT` | 27 / 28 | `+ {ctrl, spotlight_bri?}` |
+| `CTRL_MQTT` | 29 | `{camera_sn, channel}` |
+| `GET/SET_MDETECTPARAM` | 105 / 304 | `+ {width, hight, startx, starty, endx, endy, sensitivity, enable}` |
+| `GET_ARMINGINFO` / `GET_ARMINGSTATUS` / `SET_ARMING` | 107 / 108 / 311 | `+ {type, arminglist}` |
+| `GET/SET_IRMODE` | 110 / 308 | `+ {irmode[, starttime, endtime]}` |
+| `GET/SET_PIRCTRL` | 111 / 309 | `+ {ctrl}` |
+| `GET/SET_PIRSENSITIVITY` | 112 / 310 | `+ {sensitivity}` |
+| `GET/SET_LEDCTRL` | 328 / 329 | `+ {ctrl}` |
+| `GET/SET_SADTHR` | 336 / 337 | `+ {sadthr}` |
+| `GET/SET_LIGHTSTATUS` | 351 / 350 | `+ {ctrl}` |
+| `GET/SET_ALARMSOUNDSTATUS` | 352 / 353 | `+ {ctrl, alarmno[, play_time]}` |
+| `GET/SET_DEVICE_SOUND_STATUS` | 361 / 362 | `+ {ctrl}` |
+| `HOMEBASE_LIVE_ENABLE` | 390 | `{channel, list:[{sn, streamType}], videoKeepAlive_2}` |
+| `HEART_BEATS` | 2001 | empty |
+
+### Why the app does not use them
+
+**Every PPPP write command is acknowledged and then ignored by this firmware.**
+Measured on the H1 + N1 Plus, with the camera awake and even while it was
+streaming video:
+
+| Command | Answer | Effect |
+|---|---|---|
+| `SET 308 irmode=0` | `{"result":"ok","channel":0}` | `GET 110` still `irmode:1`; cloud unchanged |
+| `SET 308 irmode=3` | `{"result":"fail","errno":2,"errinfo":"The value of the json node is not in scope"}` | value *is* validated, so the command exists |
+| `SET 309 ctrl=0` | `{"result":"ok"}` | `GET 111` still `ctrl:1` |
+| `SET 17 camera_on=0` | `{"result":"ok"}` | live view still delivered 285 frames; cloud `camera_on` stayed `1` |
+| `GET 18`, `GET/SET 328/329`, `GET 336`, `GET 357`, `GET 361` | `{"result":"fail","errno":9999,"errinfo":"This feature is not supported"}` | not implemented |
+| `GET 110` / `GET 111` / `GET 352` | `{"irmode":1}` / `{"ctrl":1}` / `{"status":1}` | read-only, and identical for every camera |
+
+The app agrees: none of the P2P control callbacks
+(`onGetIRModeProcResult`, `onSetPIRSensitivityProcResult`, …) are implemented
+anywhere in `com.baseus`; all settings travel over MQTT. The P2P layer is used
+for live video only.
+
+## 4. Cloud telemetry paths (pinned)
+
+Camera (`child_info`):
+
+| Field | Path |
+|---|---|
+| battery % | `battery` (95) |
+| charging | `charge_state` (0) |
+| Wi-Fi | `wifi_signal` in **dBm** (`-72`) → mapped to 0–100 with `2*(dbm+100)` |
+| temperature | `temperature` |
+| controls | `camera_on`, `light_status`, `NightVisionMode`, `alert_voice`, `PIR.pir_state`, `PIR.pir_sen`, `scene_mode.mode` |
+
+HomeStation (`device_info`):
+
+| Field | Path |
+|---|---|
+| SD total / free (MB) | `Storage.total` / `Storage.free` |
+| SD present | `Storage.card_state` (1) |
+| status LED | `led_status` |
+| Wi-Fi SSID | `cur_ssid` |
+
+Firmware: no `sw_version`/`firmware` field is present on either device, so the
+firmware sensors stay unavailable.
+
+## 5. Unverified / not shipped
+
+* PPPP write commands (`308`, `309`, `17`, `16`, `353`, `329`, …): the device
+  ACKs but does not apply them. Not used, not exposed.
+* HomeStation `led_status`: present in the cloud, but no working write path was
+  found (`SET 329` is unsupported on both the base and the camera).
+* `night_vision` value `3`: rejected (`errno 2`); only `0`, `1`, `2` exist.
+* `security_mode` `custom` (mode `3`): requires a schedule plan; not shipped.
+* The siren's audible effect: not triggered (no consent). The write/read-back
+  pair works.
+* Motion sensitivity is a 0–100 number; the app's slider produces arbitrary
+  values (`40`, `55`, `70`, `78`, `92` were observed), so no fixed step ladder
+  is assumed.

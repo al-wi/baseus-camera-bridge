@@ -9,4 +9,6 @@ Install it through the app store after adding
 `https://github.com/al-wi/baseus-camera-bridge` as a repository, then pair it
 with the companion Home Assistant integration.
 
-See [DOCS.md](DOCS.md) for the options, ports and API.
+See [DOCS.md](DOCS.md) for the options, ports and API, and
+[../docs/PROTOCOL.md](../docs/PROTOCOL.md) for the verified device protocol and
+control catalog.

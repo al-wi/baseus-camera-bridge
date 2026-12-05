@@ -1,0 +1,260 @@
+"""Tests for the MQTT control link: message shape, wake, replies, state."""
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+from baseus_bridge import control as control_mod
+from baseus_bridge.cloud import Camera, Station
+from baseus_bridge.config import Settings
+from baseus_bridge.control import ControlNotApplied, ControlService
+from baseus_bridge.controls import spec_for
+from baseus_bridge.mqtt import MqttError, MqttParams, envelope, fetch_params, wake_envelope
+
+CAMERA = Camera(
+    name="Haustür", slug="haust-r", host="10.0.0.2", device_sn="BASE",
+    p2p_password="pw", channel=0, camera_sn="CAM1", station_sn="BASE",
+    is_homebase_child=True, product_id="QRTHWZRICN", wake_key="wk",
+    info={"camera_on": 1, "light_status": 0, "PIR": {"pir_state": 1, "pir_sen": 78},
+          "NightVisionMode": 0, "scene_mode": {"mode": 0, "status": 3, "plan": []},
+          "alert_voice": 0},
+)
+STATION = Station(sn="BASE", name="Home", model="H1", host="10.0.0.2",
+                  p2p_password="pw", product_id="OOSEKOCHQL", wake_key="wk")
+
+PARAMS = MqttParams(host="broker", port=8883, username="u", password="p",
+                    client_id="cid", publish="pub", subscribe="sub")
+
+
+def make_settings(**overrides) -> Settings:
+    values = {
+        "account": "a", "password": "p", "region": "AUTO", "country_code": "1",
+        "stream_quality": "hd", "always_on": False, "start_timeout": 60,
+        "close_after": 30, "rtsp_port": 8554, "webrtc_port": 8889, "hls_port": 8888,
+        "rtsp_username": "", "rtsp_password": "", "api_token": "tok",
+        "log_level": "info", "data_dir": Path("/data"), "runtime_dir": Path("/run"),
+    }
+    values.update(overrides)
+    return Settings(**values)
+
+
+class FakeClient:
+    """Records what would be published and answers like the device does."""
+
+    def __init__(self, service: ControlService, loop, *, reply=True, applied=None,
+                 result=True, code=0, msg=""):
+        self.service = service
+        self.loop = loop
+        self.reply = reply
+        self.applied = applied
+        self.result = result
+        self.code = code
+        self.msg = msg
+        self.published: list[dict] = []
+        self.wakes: list[dict] = []
+        self.connected = asyncio.Event()
+        self.connected.set()
+        self._seq = 0
+
+    def next_seq(self) -> int:
+        self._seq += 1
+        return self._seq
+
+    def publish_control(self, sn, payload, product_id="", wake_key="", seq=None):
+        self.published.append({"sn": sn, "payload": payload, "product_id": product_id,
+                               "wake_key": wake_key, "seq": seq})
+        if self.reply:
+            body = {
+                "method": "AppControlReply", "seq": str(seq), "result": self.result,
+                "code": self.code, "msg": self.msg,
+                "payload": payload if self.applied is None else self.applied,
+                "expands": {"sn": sn},
+            }
+            self.loop.call_soon_threadsafe(self.service._on_message, body)
+        return seq
+
+    def publish_wake(self, sn, product_id, wake_key, seq=None):
+        self.wakes.append({"sn": sn, "product_id": product_id, "wake_key": wake_key})
+        return seq
+
+    def stop(self):
+        self.connected.clear()
+
+
+@pytest.fixture
+def service(monkeypatch):
+    monkeypatch.setattr(control_mod, "WAKE_FRESH", 45.0)
+    svc = ControlService(make_settings(), [STATION], [CAMERA])
+    return svc
+
+
+def attach(svc, monkeypatch, **kwargs) -> FakeClient:
+    client = FakeClient(svc, asyncio.get_running_loop(), **kwargs)
+    svc.client = client
+    svc.link = "connected"
+    return client
+
+
+# --- message shape ---------------------------------------------------------
+def test_envelope_matches_the_app():
+    body = envelope("SN1", {"camera_on": 1}, 7, timeout_ms=1000, product_id="P1")
+    assert body["method"] == "AppControl"
+    assert body["payload"] == {"camera_on": 1}
+    assert body["seq"] == "7"
+    assert body["expands"]["sn"] == "SN1"
+    assert body["expands"]["productId"] == "P1"
+    assert body["expands"]["expire"] > 0
+
+
+def test_wake_envelope_matches_the_app():
+    body = wake_envelope("SN1", "P1", "WK", 3)
+    assert body["method"] == "Action"
+    assert body["actionId"] == "WatchDevice"
+    assert body["payload"]["mode"] == 1
+    assert body["expands"] == {"productId": "P1", "sn": "SN1", "wake_key": "WK"}
+    assert body["seq"] == "3"
+
+
+def test_fetch_params_requires_every_field():
+    class Cloud:
+        def _xm_post(self, action, body):
+            assert action == "GetUserMQTTS"
+            return {"payload": {"host": "h", "port": 8883, "username": "u",
+                                "password": "p", "client_id": "c",
+                                "publish": "pub", "subscribe": "sub"}}
+
+    params = fetch_params(Cloud())
+    assert params.url == "ssl://h:8883"
+    assert (params.publish, params.subscribe) == ("pub", "sub")
+
+    class Bad(Cloud):
+        def _xm_post(self, action, body):
+            return {"payload": {"host": "h"}}
+
+    with pytest.raises(MqttError):
+        fetch_params(Bad())
+
+
+# --- writing ---------------------------------------------------------------
+async def test_set_publishes_and_returns_the_applied_value(service, monkeypatch):
+    client = attach(service, monkeypatch)
+    value = await service.set(CAMERA, spec_for("status_led"), True)
+    assert value is True
+    assert client.published == [{
+        "sn": "CAM1", "payload": {"light_status": 1}, "product_id": "QRTHWZRICN",
+        "wake_key": "", "seq": 1,
+    }]
+    assert service.controls(CAMERA)["status_led"] is True
+
+
+async def test_set_wakes_a_sleeping_camera_once(service, monkeypatch):
+    client = attach(service, monkeypatch)
+    await service.set(CAMERA, spec_for("camera_on"), False)
+    assert client.wakes == [{"sn": "CAM1", "product_id": "QRTHWZRICN", "wake_key": "wk"}]
+    # The reply marked the device as seen, so the next write skips the wake.
+    await service.set(CAMERA, spec_for("camera_on"), True)
+    assert len(client.wakes) == 1
+
+
+async def test_set_reports_a_device_refusal(service, monkeypatch):
+    attach(service, monkeypatch, result=False, code=200001, msg="do not support thing!",
+           applied={})
+    with pytest.raises(ControlNotApplied, match="200001"):
+        await service.set(CAMERA, spec_for("security_mode"), "away")
+
+
+async def test_set_reports_a_mismatched_read_back(service, monkeypatch):
+    attach(service, monkeypatch, applied={"light_status": 1})
+    with pytest.raises(ControlNotApplied, match="read back"):
+        await service.set(CAMERA, spec_for("status_led"), False)
+
+
+async def test_select_read_back_is_compared_as_api_values(service, monkeypatch):
+    attach(service, monkeypatch, applied={"NightVisionMode": 1})
+    assert await service.set(
+        CAMERA, spec_for("night_vision"), "spotlight_night_vision"
+    ) == "spotlight_night_vision"
+
+
+async def test_empty_reply_is_accepted(service, monkeypatch):
+    attach(service, monkeypatch, applied={})
+    assert await service.set(CAMERA, spec_for("night_vision"), "turn_off") == "turn_off"
+    assert service.controls(CAMERA)["night_vision"] == "turn_off"
+
+
+async def test_silent_device_times_out(service, monkeypatch):
+    attach(service, monkeypatch, reply=False)
+    monkeypatch.setattr(control_mod, "REPLY_TIMEOUT", 0.2)
+    with pytest.raises(ControlNotApplied, match="did not answer"):
+        await service.set(CAMERA, spec_for("camera_on"), False)
+
+
+async def test_set_validates_before_publishing(service, monkeypatch):
+    client = attach(service, monkeypatch)
+    with pytest.raises(ValueError):
+        await service.set(CAMERA, spec_for("night_vision"), "nope")
+    assert client.published == []
+
+
+async def test_set_without_a_link(service):
+    with pytest.raises(control_mod.ControlUnavailable):
+        await service.set(CAMERA, spec_for("camera_on"), False)
+
+
+# --- state -----------------------------------------------------------------
+async def test_device_property_updates_the_state(service, monkeypatch):
+    attach(service, monkeypatch)
+    service._on_message({
+        "method": "DeviceNotify", "notifyId": "DeviceProperty",
+        "payload": {"PIR": {"pir_state": 0, "pir_sen": 40}},
+        "expands": {"sn": "CAM1"},
+    })
+    controls = service.controls(CAMERA)
+    assert controls["motion_detection"] is False
+    assert controls["motion_sensitivity"] == 40
+
+
+def test_state_is_seeded_from_the_cloud(service):
+    controls = service.controls(CAMERA)
+    assert controls["camera_on"] is True
+    assert controls["security_mode"] == "home"
+    assert controls["night_vision"] == "b_w_night_vision"
+    assert controls["motion_sensitivity"] == 78
+
+
+def test_seed_keeps_live_values_and_fills_unknown_ones(service):
+    service._on_message({"method": "DeviceNotify", "notifyId": "DeviceProperty",
+                         "payload": {"camera_on": 0}, "expands": {"sn": "CAM1"}})
+    service.seed([STATION], [CAMERA])
+    controls = service.controls(CAMERA)
+    assert controls["camera_on"] is False          # the live push wins
+    assert controls["motion_sensitivity"] == 78    # the cloud fills the rest
+
+
+def test_seed_fills_a_new_device_from_the_cloud(service):
+    other = Camera(name="Garten", slug="garten", host="10.0.0.2", device_sn="BASE",
+                   p2p_password="pw", channel=1, camera_sn="CAM2", station_sn="BASE",
+                   info={"camera_on": 1, "NightVisionMode": 2})
+    service.seed([STATION], [CAMERA, other])
+    assert service.controls(other) == {"camera_on": True, "night_vision": "turn_off"}
+
+
+def test_state_reports_the_link(service):
+    service.link = "error"
+    service.last_error = "boom"
+    assert service.state() == {"control_session": "error", "last_error": "boom"}
+
+
+def test_unknown_reply_is_ignored(service):
+    service._on_message({"method": "AppControlReply", "seq": "999", "payload": {}})
+    service._on_message({"method": "AppControlReply", "seq": "not-a-number"})
+
+
+async def test_json_round_trip_of_a_published_body(service, monkeypatch):
+    client = attach(service, monkeypatch)
+    await service.set(CAMERA, spec_for("motion_sensitivity"), 55)
+    body = json.loads(json.dumps(client.published[0]["payload"]))
+    assert body == {"PIR": {"pir_state": 1, "pir_sen": 55}}

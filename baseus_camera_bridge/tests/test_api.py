@@ -9,13 +9,10 @@ from baseus_bridge import api as api_mod
 from baseus_bridge.api import Runtime, build_app
 from baseus_bridge.cloud import Camera, Station
 from baseus_bridge.config import Settings
+from baseus_bridge.control import ControlNotApplied, ControlUnavailable
 from baseus_bridge.controls import ControlSpec
-from baseus_bridge.session import SessionError
-from baseus_bridge.station import ControlNotApplied, StationUnavailable
 
 AUTH = {"Authorization": "Bearer tok"}
-SPEC = ControlSpec(key="status_led", level="camera", platform="switch",
-                   set_cmd=329, get_cmd=328)
 
 
 def make_settings(**overrides) -> Settings:
@@ -31,46 +28,36 @@ def make_settings(**overrides) -> Settings:
 
 
 class FakeControl:
-    """Stand-in for StationControl with the same control surface."""
+    """Stand-in for ControlService with the same control surface."""
 
-    def __init__(self, station: Station, cameras: list[Camera]) -> None:
-        self.station = station
-        self.cameras = {c.slug: c for c in cameras}
+    def __init__(self, cameras: list[Camera]) -> None:
+        self.cameras = cameras
         self.values: dict[str, dict] = {}
         self.mode = "ok"
-        self.control_session = "connected"
+        self.link = "connected"
         self.last_error: str | None = None
 
     def state(self) -> dict:
-        return {
-            "control_session": self.control_session,
-            "last_error": self.last_error,
-            "controls": self.values.get(self.station.sn, {}),
-        }
+        return {"control_session": self.link, "last_error": self.last_error}
 
-    def controls(self, target) -> dict:
-        return dict(self.values.get(target.slug, {}))
+    def controls(self, camera: Camera) -> dict:
+        return dict(self.values.get(camera.slug, {}))
 
-    def update_cameras(self, cameras: list[Camera]) -> None:
-        self.cameras = {c.slug: c for c in cameras}
+    def device_state(self, camera: Camera) -> dict:
+        return dict(camera.info or {})
 
-    async def set(self, spec: ControlSpec, target, value):
+    def seed(self, stations, cameras) -> None:
+        self.cameras = cameras
+
+    async def set(self, camera: Camera, spec: ControlSpec, value):
         if self.mode == "unavailable":
-            raise StationUnavailable("no control session to BASE")
-        if self.mode == "timeout":
-            raise SessionError(f"cmd {spec.set_cmd} timeout", timeout=True)
+            raise ControlUnavailable("not connected to the Baseus MQTT broker")
         if self.mode == "not_applied":
-            raise ControlNotApplied("status_led read back as False, wanted True")
+            raise ControlNotApplied("light_status read back as False, wanted True")
         spec.validate(value)
-        normalized = spec.normalize(value)
-        self.values.setdefault(target.slug, {})[spec.key] = normalized
+        normalized = spec.denormalize(spec.normalize(value))
+        self.values.setdefault(camera.slug, {})[spec.key] = normalized
         return normalized
-
-
-@pytest.fixture(autouse=True)
-def _register_spec(monkeypatch):
-    monkeypatch.setattr(api_mod, "spec_for",
-                        lambda key: SPEC if key == "status_led" else None)
 
 
 @pytest.fixture
@@ -79,14 +66,15 @@ def runtime(tmp_path):
                       p2p_password="pw")
     camera = Camera(name="Front door", slug="front-door", host="10.0.0.2",
                     device_sn="BASE", p2p_password="pw", channel=0,
-                    camera_sn="CAM1", station_sn="BASE", is_homebase_child=True)
+                    camera_sn="CAM1", station_sn="BASE", is_homebase_child=True,
+                    info={"camera_on": 1, "PIR": {"pir_state": 1, "pir_sen": 78}})
 
     async def refresh() -> None:
         return None
 
     settings = make_settings(data_dir=tmp_path, runtime_dir=tmp_path)
-    control = FakeControl(station, [camera])
-    return Runtime(settings, "iid", [camera], {"BASE": control}, refresh)
+    control = FakeControl([camera])
+    return Runtime(settings, "iid", [camera], [station], control, refresh)
 
 
 async def test_health_needs_no_auth(aiohttp_client, runtime):
@@ -109,6 +97,10 @@ async def test_state_requires_a_token(aiohttp_client, runtime):
     assert body["instance_id"] == "iid"
     assert body["rtsp"]["port"] == 8554
     assert [c["slug"] for c in body["cameras"]] == ["front-door"]
+    assert [s["key"] for s in body["control_specs"]] == [
+        "security_mode", "camera_on", "motion_detection", "motion_sensitivity",
+        "status_led", "night_vision", "siren",
+    ]
     assert body["stations"][0]["control_session"] == "connected"
 
 
@@ -145,28 +137,18 @@ async def test_invalid_value(aiohttp_client, runtime):
     assert (await resp.json())["error"] == "invalid_value"
 
 
-async def test_station_unavailable(aiohttp_client, runtime):
-    runtime.stations["BASE"].mode = "unavailable"
+async def test_control_unavailable(aiohttp_client, runtime):
+    runtime.control.mode = "unavailable"
     client = await aiohttp_client(build_app(runtime))
     resp = await client.post("/api/controls", headers=AUTH,
                              json={"target": "front-door", "control": "status_led",
                                    "value": True})
     assert resp.status == 503
-    assert (await resp.json())["error"] == "station_unavailable"
-
-
-async def test_timeout(aiohttp_client, runtime):
-    runtime.stations["BASE"].mode = "timeout"
-    client = await aiohttp_client(build_app(runtime))
-    resp = await client.post("/api/controls", headers=AUTH,
-                             json={"target": "front-door", "control": "status_led",
-                                   "value": True})
-    assert resp.status == 504
-    assert (await resp.json())["error"] == "timeout"
+    assert (await resp.json())["error"] == "control_unavailable"
 
 
 async def test_not_applied(aiohttp_client, runtime):
-    runtime.stations["BASE"].mode = "not_applied"
+    runtime.control.mode = "not_applied"
     client = await aiohttp_client(build_app(runtime))
     resp = await client.post("/api/controls", headers=AUTH,
                              json={"target": "front-door", "control": "status_led",
@@ -186,6 +168,15 @@ async def test_success_shows_up_in_state(aiohttp_client, runtime):
 
     state = await (await client.get("/api/state", headers=AUTH)).json()
     assert state["cameras"][0]["controls"] == {"status_led": True}
+
+
+async def test_select_value_round_trip(aiohttp_client, runtime):
+    client = await aiohttp_client(build_app(runtime))
+    resp = await client.post("/api/controls", headers=AUTH,
+                             json={"target": "front-door", "control": "night_vision",
+                                   "value": "turn_off"})
+    assert resp.status == 200
+    assert (await resp.json())["value"] == "turn_off"
 
 
 async def test_snapshot_missing(aiohttp_client, runtime):

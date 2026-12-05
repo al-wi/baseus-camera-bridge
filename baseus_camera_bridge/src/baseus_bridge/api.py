@@ -12,9 +12,9 @@ from aiohttp import web
 
 from . import __version__
 from .cloud import Camera, Station, station_telemetry, telemetry
+from .control import ControlNotApplied, ControlService, ControlUnavailable
 from .controls import CONTROLS, spec_for
-from .session import SessionError
-from .station import ControlNotApplied, StationControl, StationUnavailable
+from .mqtt import MqttError
 
 API_PORT = 8780
 
@@ -22,38 +22,39 @@ log = logging.getLogger(__name__)
 
 
 class Runtime:
-    """What the API needs: settings, discovered devices, and control sessions."""
+    """What the API needs: settings, discovered devices, and the control link."""
 
     def __init__(self, settings, instance_id: str, cameras: list[Camera],
-                 stations: dict[str, StationControl], refresh):
+                 stations: list[Station], control: ControlService, refresh):
         self.settings = settings
         self.instance_id = instance_id
         self.cameras = cameras
         self.stations = stations
+        self.control = control
         self.refresh = refresh
 
     def state(self) -> dict:
-        stations = []
-        for ctrl in self.stations.values():
-            station = ctrl.station
-            entry = {
+        link = self.control.state()
+        stations = [
+            {
                 "sn": station.sn, "name": station.name, "model": station.model,
                 "online": station.online,
                 **station_telemetry(station.info),
-                **ctrl.state(),
+                **link,
+                "controls": {},
             }
-            stations.append(entry)
-        cameras = []
-        for cam in self.cameras:
-            ctrl = self.stations.get(cam.station_sn)
-            entry = {
+            for station in self.stations
+        ]
+        cameras = [
+            {
                 "slug": cam.slug, "name": cam.name, "sn": cam.camera_sn,
                 "station_sn": cam.station_sn, "channel": cam.channel,
                 "model": cam.model, "online": cam.online,
-                **telemetry(cam.info),
-                "controls": ctrl.controls(cam) if ctrl else {},
+                **telemetry({**(cam.info or {}), **self.control.device_state(cam)}),
+                "controls": self.control.controls(cam),
             }
-            cameras.append(entry)
+            for cam in self.cameras
+        ]
         return {
             "version": __version__,
             "instance_id": self.instance_id,
@@ -69,14 +70,14 @@ class Runtime:
 
 
 def _lookup(runtime: Runtime, target: str):
-    """Resolve a station SN or camera slug to ``(station control, target)``."""
-    for ctrl in runtime.stations.values():
-        if ctrl.station.sn == target:
-            return ctrl, ctrl.station
+    """Resolve a camera slug (or a station SN) to its control target."""
     for cam in runtime.cameras:
         if cam.slug == target:
-            return runtime.stations.get(cam.station_sn), cam
-    return None, None
+            return cam
+    for station in runtime.stations:
+        if station.sn == target:
+            return station
+    return None
 
 
 def _authorized(request: web.Request) -> bool:
@@ -139,26 +140,21 @@ async def _controls(request: web.Request) -> web.Response:
 
     target_name = body.get("target")
     key = body.get("control")
-    ctrl, target = _lookup(runtime, str(target_name))
+    target = _lookup(runtime, str(target_name))
     if target is None:
         return _error(404, "unknown_target", f"unknown target {target_name!r}")
     spec = spec_for(str(key))
-    level = "station" if isinstance(target, Station) else "camera"
-    if spec is None or spec.level != level:
+    if spec is None or not isinstance(target, Camera) or spec.level != "camera":
         return _error(404, "unknown_control", f"unknown control {key!r} for this target")
-    if ctrl is None:
-        return _error(503, "station_unavailable", "no station control session")
 
     try:
-        value = await ctrl.set(spec, target, body.get("value"))
+        value = await runtime.control.set(target, spec, body.get("value"))
     except ValueError as err:
         return _error(400, "invalid_value", str(err))
-    except StationUnavailable as err:
-        return _error(503, "station_unavailable", str(err))
-    except SessionError as err:
-        if err.timeout:
-            return _error(504, "timeout", str(err))
-        return _error(502, "session_error", str(err))
+    except ControlUnavailable as err:
+        return _error(503, "control_unavailable", str(err))
+    except MqttError as err:
+        return _error(503, "control_unavailable", str(err))
     except ControlNotApplied as err:
         return _error(502, "not_applied", str(err))
     except Exception as err:  # noqa: BLE001 - never leak a traceback to the client

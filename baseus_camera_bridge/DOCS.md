@@ -50,15 +50,35 @@ curl -s -H "Authorization: Bearer $TOKEN" http://<ha-host>:8780/api/state | jq
 |---|---|---|
 | `/api/health` | GET | `{"status":"ok","version":…,"instance_id":…}` |
 | `/api/state` | GET | Everything: RTSP settings, control specs, stations, cameras. |
-| `/api/controls` | POST | `{"target":"<station sn or camera slug>","control":"<key>","value":…}` |
+| `/api/controls` | POST | `{"target":"<camera slug>","control":"<key>","value":…}` |
 | `/api/cameras/<slug>/snapshot` | GET | Latest snapshot JPEG. |
 | `/api/refresh` | POST | Force a cloud refresh and a control poll. |
 
 Error codes: `401 unauthorized`, `404 unknown_target` / `unknown_control`,
-`400 invalid_value`, `503 station_unavailable`, `504 timeout`,
-`502 not_applied`.
+`400 invalid_value`, `503 control_unavailable`, `502 not_applied`.
 
 Other applications can use this API directly instead of the integration.
+
+## Controls
+
+The seven controls (security mode, camera on/off, motion detection, motion
+sensitivity, status light, night vision, alarm voice) are applied over **Baseus's
+MQTT broker** — the same transport the Baseus app uses. This is not the local P2P
+protocol: the HomeStation acknowledges the local write commands and then ignores
+them, which is measured and documented in
+[../docs/PROTOCOL.md](../docs/PROTOCOL.md).
+
+Consequences:
+
+* Controls need the Baseus cloud (internet). **Live view stays fully local** and
+  keeps working when the cloud or your internet is down; only `/api/controls`
+  then answers `503 control_unavailable`.
+* Battery cameras sleep. The app sends a `WatchDevice` wake before a write, so
+  the first change after an idle period takes a few seconds.
+* Every write is confirmed against the device's own `AppControlReply`; a
+  mismatch is reported as `502 not_applied` instead of silently succeeding.
+* `/api/state` also carries live battery, charging and Wi-Fi values from the
+  device's MQTT notifications.
 
 ## Tuning
 
