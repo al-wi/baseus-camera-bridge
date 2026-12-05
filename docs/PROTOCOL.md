@@ -179,6 +179,61 @@ The app agrees: none of the P2P control callbacks
 anywhere in `com.baseus`; all settings travel over MQTT. The P2P layer is used
 for live video only.
 
+## 3.1 Security modes (`scene_mode`)
+
+`scene_mode` is the arm/disarm profile of a camera, not a camera on/off switch.
+The P2P form of the same command (cmd 16) shows what a mode resolves to, per
+camera:
+
+```json
+{"scene_mode": 1,
+ "camera_scene": [{"camera_sn": "...", "record_state": 1, "push_state": 1,
+                   "camera_alarm_state": 1, "base_alarm_state": 1}]}
+```
+
+`record_state` = record, `push_state` = notifications, `camera_alarm_state` =
+the camera's own alarm voice (`alert_voice`), `base_alarm_state` = the
+HomeStation's siren.
+
+The app only ever sends the selector `{"scene_mode":{"mode":m,"status":s,"plan":[]}}`:
+in 1.15.0 `CameraSceneInfo` is unused dead code and there is no caller of
+`setDeviceSceneMode`, so the **device** resolves the mode into those four flags.
+That is why the four flags cannot be read back over MQTT.
+
+Mode values and what Baseus says about them (verbatim from the app's strings):
+
+| Mode | Label | Description (app string) |
+|---|---|---|
+| `0` | Home Mode | "The camera is in operation and will record. Notifications will be sent, but the alarm will not sound. You can set this mode when you are at home. If you don't want to receive notifications when you're at home, please disable them on your device in settings." |
+| `1` | Away Mode | "The camera is in operation and will record and send notifications, but no alarm will sound. You can set this mode when you are away from home." |
+| `2` | Disarmed | "All detection features are disabled and no alerts are sent. Rules in this mode cannot be edited." / "Disable all device triggers." |
+| `3` | Schedule | "Enable as scheduled." / "The security mode will automatically switch according to the schedule." |
+| `4`–`6` | Custom | "Add Security Mode": per-mode rules, including alarm on/off, notification on/off and an alarm delay ("Armed Away", "Delayed alarm at home"). |
+
+Cross-cutting: "You can select from the following security modes: Away, Home,
+Schedule or Customize. In each mode, you can choose whether the device sounds an
+alarm or sends alarm alert notifications when triggered."
+
+So the mode gates the **alarm pathway** (HomeStation siren, camera alarm voice,
+and the paid escalation — police platform, SMS/voice to emergency contacts) and,
+in custom modes, also recording and notifications. Baseus' own blog words it
+plainly: modes "allow you to quickly arm or disarm alerts with a single tap".
+
+Measured on the H1 + N1 Plus (`mode 0 -> 1 -> 0`):
+
+* the camera echoes the new mode in `AppControlReply` and pushes a
+  `DeviceProperty` with it;
+* Baseus' cloud holds the new mode within ~3 s and keeps it, i.e. the device
+  adopted it (not just an echo);
+* `status` stayed `3` and `plan` stayed `[]` in every mode, and no other
+  `child_info` field moved (`record_auto_stop`, `detection_type`, `PIR`,
+  `camera_on` unchanged) — consistent with the device, not the cloud, holding
+  the per-mode rules.
+
+What is still unproven: that an actual event while armed sounds the HomeStation
+siren / suppresses alerts. That needs a trigger, and the four flags are not
+exposed over MQTT, so it can only be observed by walking past an armed camera.
+
 ## 4. Cloud telemetry paths (pinned)
 
 Camera (`child_info`):
