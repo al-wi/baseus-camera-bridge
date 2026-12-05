@@ -39,7 +39,25 @@ HomeStation controls that the Baseus app itself uses.
 ## The local API
 
 `GET /api/health` is unauthenticated and is what the container healthcheck polls.
-Every other route needs the token:
+Every other route needs a bearer token.
+
+The token is a secret and is never written to the log. Three ways to get it:
+
+1. **Nothing to do** when Home Assistant discovered the app: Supervisor passes
+   the token to the integration inside the discovery payload.
+2. **Choose your own**: set the `api_token` option to any long random string,
+   restart the app, and paste that value into the integration. This is the
+   simplest path when discovery did not happen.
+3. **Read the generated one**: when the option is empty the app creates a
+   `/data/api_token` file (mode 600) on first start. From the
+   *Advanced SSH & Web Terminal* app (protection mode off):
+
+   ```sh
+   docker ps | grep baseus                                   # addon_<hash>_baseus_camera_bridge
+   docker exec addon_<hash>_baseus_camera_bridge cat /data/api_token
+   ```
+
+   The same command is used for `curl` from inside the HA host.
 
 ```sh
 TOKEN=$(cat /data/api_token)   # or the api_token option you set
