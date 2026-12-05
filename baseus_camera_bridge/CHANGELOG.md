@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.3
+
+* The integration logs what the app reports when it sets up: app version, the
+  camera slugs it received, stations and control specs. That one line answers
+  "did Home Assistant see this camera at all?" without digging through the
+  entity registry.
+
 ## 0.2.2
 
 * **Live view works on the second and every later session.** The ffmpeg command

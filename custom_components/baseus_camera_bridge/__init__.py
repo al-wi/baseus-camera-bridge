@@ -6,6 +6,8 @@ integration turns both into native Home Assistant entities.
 """
 from __future__ import annotations
 
+import logging
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -13,6 +15,8 @@ from homeassistant.core import HomeAssistant
 from .coordinator import BaseusCoordinator
 
 type BaseusConfigEntry = ConfigEntry[BaseusCoordinator]
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [
     Platform.CAMERA,
@@ -31,6 +35,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: BaseusConfigEntry) -> bo
     coordinator = BaseusCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     entry.runtime_data = coordinator
+
+    data = coordinator.data or {}
+    cameras = data.get("cameras", [])
+    _LOGGER.info(
+        "Baseus Camera Bridge app %s: %d camera(s) %s, %d station(s), "
+        "%d control spec(s)",
+        data.get("version", "?"),
+        len(cameras),
+        [cam.get("slug") for cam in cameras],
+        len(data.get("stations", [])),
+        len(data.get("control_specs", [])),
+    )
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
