@@ -29,6 +29,39 @@ jobs:
       - name: Lint
         run: uv run --directory baseus_camera_bridge --python 3.14 ruff check
 
+  snapshot-smoke:
+    name: Doorbell snapshot smoke tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Install MediaMTX and FFmpeg
+        run: |
+          version=$(awk -F= '/^ARG MEDIAMTX_VERSION=/{print $2}' baseus_camera_bridge/Dockerfile)
+          test -n "$version"
+          bin_dir="$RUNNER_TEMP/snapshot-smoke-bin"
+          mkdir -p "$bin_dir"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            "https://github.com/bluenviron/mediamtx/releases/download/v${version}/mediamtx_v${version}_linux_amd64.tar.gz" \
+            -o "$RUNNER_TEMP/mediamtx.tar.gz"
+          tar -xzf "$RUNNER_TEMP/mediamtx.tar.gz" -C "$bin_dir" mediamtx
+          echo "$bin_dir" >> "$GITHUB_PATH"
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+
+      - name: Run hardware-free doorbell smoke tests
+        run: >-
+          uv run --locked --project baseus_camera_bridge --python 3.14
+          --with 'homeassistant==2026.12.0' --with numpy --with pyturbojpeg --with webrtc-models
+          python -m pytest -q baseus_camera_bridge/smoke_tests
+
   app-lint:
     name: App lint
     runs-on: ubuntu-latest
