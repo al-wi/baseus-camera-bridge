@@ -156,6 +156,74 @@ max: 10
 max_exceeded: silent
 ```
 
+## Automation example: send a live snapshot when the doorbell rings
+
+Use your doorbell's MQTT message as the trigger, not the camera's motion
+event. The command below opens the camera's RTSP stream on demand and saves
+one live frame. Unlike `camera.snapshot` on a Baseus camera entity, it
+doesn't use a cached JPEG or a previous motion thumbnail. If the camera is
+idle, the notification waits for the stream to start.
+
+Add the command to `configuration.yaml`, merging it into any existing
+`shell_command:` section. Replace the example RTSP URL with the address
+for your camera from the Baseus Camera Bridge app log.
+
+```yaml
+shell_command:
+  capture_doorbell_live: >-
+    ffmpeg -nostdin -loglevel error -abort_on empty_output
+    -rtsp_transport tcp -i 'rtsp://bridge.example:8554/front_door'
+    -map 0:v:0 -frames:v 1 -q:v 2 -update 1 "/media/{{ snapshot }}"
+```
+
+If you use `shell_command: !include_dir_named shell/`, save only the command
+value in `shell/capture_doorbell_live.yaml`: put `>-` on the first line and
+indent the FFmpeg command below it. The filename supplies the action name.
+Reload Shell Command after editing it, or restart Home Assistant if you're
+adding it for the first time.
+
+Paste the automation into **Edit in YAML**. Replace the MQTT topic and
+payload with your doorbell's topic and code, and set the two Companion App
+notification actions (or remove one if you only notify one phone). This
+example expects an MQTT JSON message such as `{"value": 1234567}`.
+
+```yaml
+alias: 'Doorbell: Live snapshot notification'
+triggers:
+  - trigger: mqtt
+    topic: home/rf_gateway/doorbell
+    payload: '1234567'
+    value_template: "{{ (value_json | default({})).value | default('') }}"
+actions:
+  - variables:
+      snapshot: "doorbell_{{ now().strftime('%Y%m%d_%H%M%S_%f') }}.jpg"
+  - action: shell_command.capture_doorbell_live
+    data:
+      snapshot: "{{ snapshot }}"
+    response_variable: capture
+    continue_on_error: true
+  - variables:
+      attachment: >-
+        {{ {'image': '/media/local/' ~ snapshot}
+           if capture is defined and capture is not none and capture.returncode == 0
+           else {} }}
+  - parallel:
+      - action: notify.mobile_app_your_phone
+        data:
+          message: Someone rang the doorbell.
+          data: "{{ attachment }}"
+      - action: notify.mobile_app_second_phone
+        data:
+          message: Someone rang the doorbell.
+          data: "{{ attachment }}"
+mode: single
+```
+
+If capture fails, both phones still get a text notification. Each successful
+capture leaves a separate JPEG in Home Assistant's `/media` directory; the
+automation doesn't delete old files. To test on-demand startup, close any
+live views, let the stream go idle, and ring the doorbell.
+
 ## Migrating from pickeld
 
 The slugs are unchanged, so existing `rtsp://<host>:8554/<slug>` URLs keep
