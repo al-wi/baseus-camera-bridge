@@ -204,10 +204,43 @@ actions:
 mode: single
 ```
 
-If capture fails, both phones still get a text notification. Each successful
-capture leaves a separate JPEG in Home Assistant's `/media` directory; the
-automation doesn't delete old files. To test on-demand startup, close any
-live views, let the stream go idle, and ring the doorbell.
+If capture fails, both phones still get a text notification. To test on-demand
+startup, close any live views, let the stream go idle, and ring the doorbell.
+
+### Automatically delete old doorbell snapshots
+
+The doorbell automation saves each JPEG in `/media` and does not delete old
+files. This optional cleanup runs daily and removes only timestamped
+`doorbell_` JPEGs in that directory that are more than seven days old.
+Older notifications may no longer be able to reload their attachments.
+
+If you use `shell_command: !include_dir_named shell/`, save this as
+`shell/cleanup_doorbell_snapshots.yaml`. Otherwise, add the same command as
+`cleanup_doorbell_snapshots` under `shell_command:` in `configuration.yaml`.
+
+```yaml
+>-
+  find /media -maxdepth 1 -type f
+  -name 'doorbell_????????_??????_??????.jpg'
+  -mmin +10080 -delete
+```
+
+Before enabling cleanup, replace `-delete` with `-print`, reload Shell
+Command, and run `shell_command.cleanup_doorbell_snapshots` in
+**Developer Tools → Actions** to preview the files it would remove.
+Then restore `-delete` and reload Shell Command again.
+
+Add this as a separate automation:
+
+```yaml
+alias: 'Doorbell: Delete old snapshots'
+triggers:
+  - trigger: time
+    at: '03:15:00'
+actions:
+  - action: shell_command.cleanup_doorbell_snapshots
+mode: single
+```
 
 ## Migrating from pickeld
 
