@@ -1,10 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 * Cached camera snapshots now require an API token. The Home Assistant
   integration already sends it; direct API clients must send it too.
 * Downloaded diagnostics no longer include RTSP usernames or passwords.
+* **Capture live snapshot** action for Baseus camera entities. It starts
+  the stream on demand and saves a new JPEG for doorbell notifications and
+  other automations, without a shell command or a cached-image fallback.
 
 ## 0.3.3
 

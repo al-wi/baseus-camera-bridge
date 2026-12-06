@@ -11,6 +11,7 @@ from baseus_bridge.cloud import Camera, Station
 from baseus_bridge.config import Settings
 from baseus_bridge.control import ControlNotApplied, ControlUnavailable
 from baseus_bridge.controls import ControlSpec
+from baseus_bridge.snapshot import SnapshotError
 
 AUTH = {"Authorization": "Bearer tok"}
 
@@ -203,6 +204,46 @@ async def test_snapshot_served(aiohttp_client, runtime):
     assert resp.status == 200
     assert resp.headers["Content-Type"] == "image/jpeg"
     assert await resp.read() == b"\xff\xd8\xff\xe0jpeg"
+
+
+async def test_live_snapshot_requires_auth_and_a_camera(aiohttp_client, runtime):
+    client = await aiohttp_client(build_app(runtime))
+    path = "/api/cameras/front-door/snapshot"
+    assert (await client.post(path)).status == 401
+    assert (await client.post(path, headers={"Authorization": "Bearer wrong"})).status == 401
+    for slug in ("missing", "BASE"):
+        resp = await client.post(f"/api/cameras/{slug}/snapshot", headers=AUTH)
+        assert resp.status == 404
+        assert (await resp.json())["error"] == "unknown_target"
+
+
+@pytest.mark.parametrize(("failure", "status", "code"), [
+    (None, 200, None),
+    (TimeoutError(), 504, "snapshot_timeout"),
+    (SnapshotError("stream closed"), 502, "snapshot_failed"),
+])
+async def test_live_snapshot_does_not_use_cached_images(
+    aiohttp_client, runtime, monkeypatch, failure, status, code,
+):
+    for directory in ("snapshots", "events"):
+        cache = runtime.settings.data_dir / directory
+        cache.mkdir()
+        (cache / "front-door.jpg").write_bytes(b"\xff\xd8old")
+
+    async def capture(settings, slug):
+        if failure is not None:
+            raise failure
+        return b"\xff\xd8live"
+
+    monkeypatch.setattr(api_mod, "capture_live_snapshot", capture)
+    client = await aiohttp_client(build_app(runtime))
+    async with client.post("/api/cameras/front-door/snapshot", headers=AUTH) as resp:
+        assert resp.status == status
+        if code is None:
+            assert resp.content_type == "image/jpeg"
+            assert await resp.read() == b"\xff\xd8live"
+        else:
+            assert (await resp.json())["error"] == code
 
 
 async def test_refresh_requires_a_token(aiohttp_client, runtime):

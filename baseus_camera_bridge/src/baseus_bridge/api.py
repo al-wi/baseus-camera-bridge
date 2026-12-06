@@ -15,6 +15,7 @@ from .cloud import Camera, Station, station_telemetry, telemetry
 from .control import EVENT_DIR, ControlNotApplied, ControlService, ControlUnavailable
 from .controls import CONTROLS, spec_for
 from .mqtt import MqttError
+from .snapshot import SnapshotError, capture_live_snapshot
 
 API_PORT = 8780
 
@@ -105,6 +106,7 @@ def build_app(runtime: Runtime) -> web.Application:
     app.router.add_post("/api/controls", _controls)
     app.router.add_post("/api/refresh", _refresh)
     app.router.add_get("/api/cameras/{slug}/snapshot", _snapshot)
+    app.router.add_post("/api/cameras/{slug}/snapshot", _live_snapshot)
     app.router.add_get("/api/cameras/{slug}/event.jpg", _event_image)
     return app
 
@@ -186,3 +188,22 @@ async def _snapshot(request: web.Request) -> web.Response:
     if not path.is_file():
         return _error(404, "no_snapshot", f"no snapshot for {slug!r}")
     return web.FileResponse(path, headers={"Content-Type": "image/jpeg"})
+
+
+async def _live_snapshot(request: web.Request) -> web.Response:
+    if not _authorized(request):
+        return _unauthorized()
+    runtime = request.app[RUNTIME_KEY]
+    slug = request.match_info["slug"]
+    camera = _lookup(runtime, slug)
+    if not isinstance(camera, Camera):
+        return _error(404, "unknown_target", f"unknown camera {slug!r}")
+
+    try:
+        jpeg = await capture_live_snapshot(runtime.settings, camera.slug)
+    except TimeoutError:
+        return _error(504, "snapshot_timeout", "Timed out waiting for a live camera frame")
+    except SnapshotError as err:
+        log.warning("Live snapshot for %s failed: %s", camera.slug, err)
+        return _error(502, "snapshot_failed", "Could not capture a live camera frame")
+    return web.Response(body=jpeg, content_type="image/jpeg")

@@ -8,6 +8,9 @@ import aiohttp
 
 from .const import SET_CONTROL_TIMEOUT
 
+# The app allows up to 180 seconds for stream startup, plus decoding time.
+LIVE_SNAPSHOT_TIMEOUT = 200
+
 
 class BaseusBridgeError(Exception):
     """Base class for client errors."""
@@ -125,3 +128,33 @@ class BaseusBridgeClient:
             if resp.status >= 400:
                 raise CannotConnect(f"HTTP {resp.status} for snapshot {slug}")
             return await resp.read()
+
+    async def async_capture_live_snapshot(self, slug: str) -> bytes:
+        """Request a fresh JPEG from the live RTSP stream."""
+        try:
+            async with self._session.post(
+                self._url(f"/api/cameras/{slug}/snapshot"),
+                headers=self._headers,
+                timeout=aiohttp.ClientTimeout(total=LIVE_SNAPSHOT_TIMEOUT),
+            ) as resp:
+                if resp.status == 401:
+                    raise InvalidAuth("the API token was rejected")
+                if resp.status == 405:
+                    raise BaseusBridgeError(
+                        "Update the Baseus Camera Bridge app to capture live snapshots"
+                    )
+                if resp.status >= 400:
+                    try:
+                        body = await resp.json()
+                    except (aiohttp.ContentTypeError, ValueError):
+                        body = {}
+                    raise BaseusBridgeError(
+                        body.get("message") or f"Live capture failed (HTTP {resp.status})"
+                    )
+                return await resp.read()
+        except TimeoutError as err:
+            raise CannotConnect(
+                "Timed out waiting for the Baseus app to capture a live frame"
+            ) from err
+        except aiohttp.ClientError as err:
+            raise CannotConnect(str(err)) from err

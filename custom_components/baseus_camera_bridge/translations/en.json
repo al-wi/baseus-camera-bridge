@@ -24,6 +24,18 @@
       "cannot_connect": "Failed to connect to the app."
     }
   },
+  "services": {
+    "capture_live_snapshot": {
+      "name": "Capture live snapshot",
+      "description": "Opens the Baseus camera's live stream and saves a fresh JPEG.",
+      "fields": {
+        "filename": {
+          "name": "Filename",
+          "description": "Absolute path to the JPEG in a directory Home Assistant can write to."
+        }
+      }
+    }
+  },
   "entity": {
     "sensor": {
       "battery": {

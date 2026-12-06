@@ -1,0 +1,11 @@
+capture_live_snapshot:
+  target:
+    entity:
+      domain: camera
+      integration: baseus_camera_bridge
+  fields:
+    filename:
+      required: true
+      example: /media/front_door.jpg
+      selector:
+        text:

@@ -70,11 +70,13 @@ curl -s -H "Authorization: Bearer $TOKEN" http://<ha-host>:8780/api/state | jq
 | `/api/state` | GET | Everything: RTSP settings, control specs, stations, cameras. |
 | `/api/controls` | POST | `{"target":"<camera slug>","control":"<key>","value":…}` |
 | `/api/cameras/<slug>/snapshot` | GET | Latest snapshot JPEG. |
+| `/api/cameras/<slug>/snapshot` | POST | Capture a fresh JPEG over the live stream, starting it on demand. No request body or cached fallback. |
 | `/api/cameras/<slug>/event.jpg` | GET | Thumbnail of the last motion event. |
 | `/api/refresh` | POST | Force a cloud refresh and a control poll. |
 
 Error codes: `401 unauthorized`, `404 unknown_target` / `unknown_control`,
-`400 invalid_value`, `503 control_unavailable`, `502 not_applied`.
+`400 invalid_value`, `503 control_unavailable`, `502 not_applied` / `snapshot_failed`,
+`504 snapshot_timeout`.
 
 Other applications can use this API directly instead of the integration.
 

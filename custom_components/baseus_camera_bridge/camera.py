@@ -1,16 +1,32 @@
 """Camera platform: one streamed entity per Baseus camera."""
 from __future__ import annotations
 
+from pathlib import Path
+
+import voluptuous as vol
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.const import ATTR_ENTITY_ID, CONF_FILENAME
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.entity_platform import AddEntitiesCallback, async_get_current_platform
 
-from .api import CannotConnect
+from .api import BaseusBridgeError, CannotConnect
 from .const import CONF_HOST
 from .coordinator import BaseusCoordinator
 from .entity import BaseusEntity, control_spec
+
+
+def _write_snapshot(path: Path, jpeg: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(jpeg)
 
 
 async def async_setup_entry(
@@ -18,6 +34,12 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
+    async_get_current_platform().async_register_entity_service(
+        "capture_live_snapshot",
+        {vol.Required(CONF_FILENAME): cv.string},
+        BaseusCamera.async_capture_live_snapshot,
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     coordinator: BaseusCoordinator = entry.runtime_data
     known: set[str] = set()
 
@@ -74,6 +96,30 @@ class BaseusCamera(BaseusEntity, Camera):
             return image
         except CannotConnect:
             return None
+
+    async def async_capture_live_snapshot(self, call: ServiceCall) -> ServiceResponse:
+        """Save a fresh image from one explicitly targeted camera."""
+        entity_ids = cv.ensure_list(call.data.get(ATTR_ENTITY_ID))
+        if len(call.data) != 2 or len(entity_ids) != 1 or not entity_ids[0].startswith("camera."):
+            raise ServiceValidationError("Select exactly one Baseus camera entity")
+
+        filename = call.data[CONF_FILENAME]
+        path = Path(filename)
+        if not path.is_absolute() or not await self.hass.async_add_executor_job(
+            self.hass.config.is_allowed_path, filename
+        ):
+            raise ServiceValidationError(f"Snapshot path is not allowed: {filename}")
+        if self.is_on is False:
+            raise HomeAssistantError("The camera is turned off")
+
+        try:
+            jpeg = await self.coordinator.client.async_capture_live_snapshot(self._target_id)
+            await self.hass.async_add_executor_job(_write_snapshot, path, jpeg)
+        except BaseusBridgeError as err:
+            raise HomeAssistantError(str(err)) from err
+        except OSError as err:
+            raise HomeAssistantError(f"Could not write live snapshot to {filename}: {err}") from err
+        return {"filename": filename}
 
     @property
     def is_on(self) -> bool | None:
