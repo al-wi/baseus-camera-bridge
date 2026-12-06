@@ -186,7 +186,7 @@ async def test_select_value_round_trip(aiohttp_client, runtime):
 
 async def test_snapshot_missing(aiohttp_client, runtime):
     client = await aiohttp_client(build_app(runtime))
-    resp = await client.get("/api/cameras/front-door/snapshot")
+    resp = await client.get("/api/cameras/front-door/snapshot", headers=AUTH)
     assert resp.status == 404
 
 
@@ -195,7 +195,11 @@ async def test_snapshot_served(aiohttp_client, runtime):
     snapshots.mkdir(parents=True, exist_ok=True)
     (snapshots / "front-door.jpg").write_bytes(b"\xff\xd8\xff\xe0jpeg")
     client = await aiohttp_client(build_app(runtime))
-    resp = await client.get("/api/cameras/front-door/snapshot")
+    path = "/api/cameras/front-door/snapshot"
+    assert (await client.get(path)).status == 401
+    wrong_auth = {"Authorization": "Bearer wrong"}
+    assert (await client.get(path, headers=wrong_auth)).status == 401
+    resp = await client.get(path, headers=AUTH)
     assert resp.status == 200
     assert resp.headers["Content-Type"] == "image/jpeg"
     assert await resp.read() == b"\xff\xd8\xff\xe0jpeg"

@@ -178,6 +178,8 @@ async def _event_image(request: web.Request) -> web.Response:
 
 
 async def _snapshot(request: web.Request) -> web.Response:
+    if not _authorized(request):
+        return _unauthorized()
     runtime = request.app[RUNTIME_KEY]
     slug = request.match_info["slug"]
     path = runtime.settings.data_dir / "snapshots" / f"{slug}.jpg"

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+* Cached camera snapshots now require an API token. The Home Assistant
+  integration already sends it; direct API clients must send it too.
+* Downloaded diagnostics no longer include RTSP usernames or passwords.
+
 ## 0.3.3
 
 * **Spotlight brightness** per camera as a `number` (1-100): `AppControl`
