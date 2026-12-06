@@ -207,6 +207,78 @@ mode: single
 If capture fails, both phones still get a text notification. To test on-demand
 startup, close any live views, let the stream go idle, and ring the doorbell.
 
+### Advanced: notify immediately, then add the snapshot
+
+Use this instead of the basic automation if you want the alert before the
+camera wakes up. Tapping the notification opens the camera's live view.
+Once the snapshot is ready, the automation updates the alert using the
+same notification tag. If capture fails, the original text alert stays.
+
+Set `camera_entity` and `phones` to your own camera and Companion App
+actions, and replace the example MQTT topic and payload as above.
+
+```yaml
+alias: 'Doorbell: Instant alert with snapshot update'
+triggers:
+  - trigger: mqtt
+    topic: home/rf_gateway/doorbell
+    payload: '1234567'
+    value_template: "{{ (value_json | default({})).value | default('') }}"
+actions:
+  - variables:
+      snapshot: "doorbell_{{ now().strftime('%Y%m%d_%H%M%S_%f') }}.jpg"
+      camera_entity: camera.front_door
+      camera_link: "/?more-info-entity-id={{ camera_entity }}"
+      phones:
+        - notify.mobile_app_your_phone
+        - notify.mobile_app_second_phone
+
+  - repeat:
+      for_each: "{{ phones }}"
+      sequence:
+        - action: "{{ repeat.item }}"
+          continue_on_error: true
+          data:
+            title: Doorbell
+            message: Someone rang the doorbell.
+            data:
+              tag: "{{ snapshot }}"
+              url: "{{ camera_link }}"
+              clickAction: "{{ camera_link }}"
+
+  - action: baseus_camera_bridge.capture_live_snapshot
+    target:
+      entity_id: "{{ camera_entity }}"
+    data:
+      filename: "/media/{{ snapshot }}"
+    response_variable: capture
+    continue_on_error: true
+
+  - condition: template
+    value_template: >-
+      {{ capture is defined and capture is mapping
+         and camera_entity in capture }}
+
+  - repeat:
+      for_each: "{{ phones }}"
+      sequence:
+        - action: "{{ repeat.item }}"
+          continue_on_error: true
+          data:
+            title: Doorbell
+            message: Someone rang the doorbell.
+            data:
+              tag: "{{ snapshot }}"
+              url: "{{ camera_link }}"
+              clickAction: "{{ camera_link }}"
+              image: "/media/local/{{ snapshot }}"
+              alert_once: true
+              push:
+                interruption-level: passive
+
+mode: single
+```
+
 ### Automatically delete old doorbell snapshots
 
 The doorbell automation saves each JPEG in `/media` and does not delete old
