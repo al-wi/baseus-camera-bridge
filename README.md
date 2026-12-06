@@ -63,6 +63,99 @@ If discovery does not appear, set the app option `api_token` to a value of your
 choice, restart the app, and add the integration manually with host
 `127.0.0.1`, port `8780` and that token.
 
+## Automation example: arm cameras from a door lock
+
+In Home Assistant, create an automation, choose **Edit in YAML**, and paste
+the configuration below. Replace `lock.front_door` and the Baseus security-mode
+entity with your own entity IDs. For multiple security-mode panels, list
+the same panels under both actions.
+
+```yaml
+alias: 'Cameras: Set security mode from front door lock'
+triggers:
+  - trigger: state
+    entity_id: lock.front_door
+    to: locked
+    id: locked
+  - trigger: state
+    entity_id: lock.front_door
+    to: unlocked
+    id: unlocked
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: locked
+        sequence:
+          - action: alarm_control_panel.alarm_arm_away
+            target:
+              entity_id:
+                - alarm_control_panel.baseus_security_mode
+      - conditions:
+          - condition: trigger
+            id: unlocked
+        sequence:
+          - action: alarm_control_panel.alarm_disarm
+            target:
+              entity_id:
+                - alarm_control_panel.baseus_security_mode
+mode: restart
+```
+
+Only transitions to `locked` or `unlocked` run the automation; an unknown
+or unavailable lock leaves the security mode unchanged. Unlocking disarms
+the cameras without powering them off. Locking arms them even if someone is
+still home.
+
+## Automation example: send a motion snapshot to your phone
+
+Paste this into **Edit in YAML** for a new automation. Replace the motion
+event, security-mode panel, and last-motion image entities with your own,
+and choose your Home Assistant Companion App `notify.mobile_app_*` action.
+Set both dashboard paths to a view in your Home Assistant, or remove them
+if you do not want the notification to open a dashboard.
+
+The automation ignores motion events that are 60 seconds old or older and
+only notifies while the panel is in Home mode. If you use the door-lock
+automation above, change `armed_home` to `armed_away` to notify while the
+door is locked.
+
+```yaml
+alias: 'Camera: Motion notification'
+description: Sends the last motion image to your phone
+triggers:
+  - trigger: state
+    entity_id: event.backyard_motion
+    not_to:
+      - unknown
+      - unavailable
+conditions:
+  - condition: template
+    value_template: >
+      {% set at = trigger.to_state.attributes.get('at') | as_datetime(default=none) %}
+      {{ at is not none and (now() - at).total_seconds() < 60 }}
+  - condition: state
+    entity_id: alarm_control_panel.baseus_security_mode
+    state: armed_home
+actions:
+  - action: notify.mobile_app_your_phone
+    data:
+      title: 'Motion: Backyard'
+      message: >
+        Motion at {{ trigger.to_state.attributes.at | as_timestamp(default=none)
+        | timestamp_custom('%H:%M:%S', default='?') }}
+      data:
+        image: /api/image_proxy/image.backyard_last_motion
+        tag: backyard_motion
+        group: cameras
+        url: /lovelace/cameras
+        clickAction: /lovelace/cameras
+        channel: Motion
+mode: queued
+max: 10
+max_exceeded: silent
+```
+
 ## Migrating from pickeld
 
 The slugs are unchanged, so existing `rtsp://<host>:8554/<slug>` URLs keep
