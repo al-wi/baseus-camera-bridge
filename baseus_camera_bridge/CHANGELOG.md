@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1
+
+* Motion alerts can attach the JPEG for the exact event. If the download fails,
+  the notification example sends a text alert without reusing an older image.
+* Home Assistant receives recent motion events individually, even if several
+  arrive between polls. Update both the bridge app and the integration and use
+  the updated motion notification example in the README.
+
 ## 0.4.0
 
 * Cached camera snapshots now require an API token. The Home Assistant

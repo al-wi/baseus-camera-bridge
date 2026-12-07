@@ -9,7 +9,7 @@ from baseus_bridge import api as api_mod
 from baseus_bridge.api import Runtime, build_app
 from baseus_bridge.cloud import Camera, Station
 from baseus_bridge.config import Settings
-from baseus_bridge.control import ControlNotApplied, ControlUnavailable
+from baseus_bridge.control import ControlNotApplied, ControlService, ControlUnavailable
 from baseus_bridge.controls import ControlSpec
 from baseus_bridge.snapshot import SnapshotError
 
@@ -34,7 +34,7 @@ class FakeControl:
     def __init__(self, cameras: list[Camera]) -> None:
         self.cameras = cameras
         self.values: dict[str, dict] = {}
-        self.events: dict[str, dict] = {}
+        self.motion_jpeg: bytes | None = None
         self.mode = "ok"
         self.link = "connected"
         self.last_error: str | None = None
@@ -48,8 +48,11 @@ class FakeControl:
     def device_state(self, camera: Camera) -> dict:
         return dict(camera.info or {})
 
-    def last_event(self, camera: Camera) -> dict | None:
-        return self.events.get(camera.slug)
+    def motion_events(self, camera: Camera) -> list[dict]:
+        return []
+
+    def motion_image(self, camera: Camera, event_id: str | None) -> bytes | None:
+        return self.motion_jpeg
 
     def seed(self, stations, cameras) -> None:
         self.cameras = cameras
@@ -225,10 +228,10 @@ async def test_live_snapshot_requires_auth_and_a_camera(aiohttp_client, runtime)
 async def test_live_snapshot_does_not_use_cached_images(
     aiohttp_client, runtime, monkeypatch, failure, status, code,
 ):
-    for directory in ("snapshots", "events"):
-        cache = runtime.settings.data_dir / directory
-        cache.mkdir()
-        (cache / "front-door.jpg").write_bytes(b"\xff\xd8old")
+    cache = runtime.settings.data_dir / "snapshots"
+    cache.mkdir()
+    (cache / "front-door.jpg").write_bytes(b"\xff\xd8old")
+    runtime.control.motion_jpeg = b"\xff\xd8old_motion"
 
     async def capture(settings, slug):
         if failure is not None:
@@ -252,29 +255,47 @@ async def test_refresh_requires_a_token(aiohttp_client, runtime):
     assert (await client.post("/api/refresh", headers=AUTH)).status == 202
 
 
-async def test_state_reports_the_last_motion_event(aiohttp_client, runtime):
-    runtime.control.events["front-door"] = {
-        "at": 1796507104.677, "sn": "CAM1", "channel": 0, "has_image": True}
+async def test_failed_or_out_of_order_motion_never_returns_another_thumbnail(
+    aiohttp_client, runtime, monkeypatch,
+):
+    camera = runtime.cameras[0]
+    control = runtime.control = ControlService(runtime.settings, runtime.stations, [camera])
+
+    async def download(url):
+        return b"\xff\xd8first" if url == "first" else None
+
+    monkeypatch.setattr(control, "_download", download)
+    await control._store_event(camera, {"thumb_url": "first", "thumb_create": 1000})
+    await control._store_event(camera, {"thumb_url": "failed", "thumb_create": 2000})
+    await control._store_event(camera, {"thumb_url": "first", "thumb_create": 500})
     client = await aiohttp_client(build_app(runtime))
     state = await (await client.get("/api/state", headers=AUTH)).json()
-    assert state["cameras"][0]["last_event"]["at"] == 1796507104.677
-    assert state["cameras"][0]["last_event"]["has_image"] is True
+    first, failed, older = state["cameras"][0]["motion_events"]
+    assert state["cameras"][0]["last_event"] == failed
+    assert [(event["at"], event["has_image"]) for event in (first, failed, older)] == [
+        (1.0, True), (2.0, False), (0.5, True),
+    ]
+
+    path = "/api/cameras/front-door/event.jpg"
+    first_path = f"{path}?id={first['id']}"
+    assert (await client.get(first_path)).status == 401
+    resp = await client.get(first_path, headers=AUTH)
+    assert resp.status == 200
+    assert resp.content_type == "image/jpeg"
+    assert await resp.read() == b"\xff\xd8first"
+    for missing in (path, f"{path}?id={failed['id']}", f"{path}?id=unknown"):
+        assert (await client.get(missing, headers=AUTH)).status == 404
+    wrong_camera = f"/api/cameras/BASE/event.jpg?id={first['id']}"
+    assert (await client.get(wrong_camera, headers=AUTH)).status == 404
 
 
 async def test_event_image_missing(aiohttp_client, runtime):
+    # A previous release may have left its last thumbnail on disk.
+    events = runtime.settings.data_dir / "events"
+    events.mkdir()
+    (events / "front-door.jpg").write_bytes(b"\xff\xd8old")
     client = await aiohttp_client(build_app(runtime))
     resp = await client.get("/api/cameras/front-door/event.jpg")
     assert resp.status == 401
     resp = await client.get("/api/cameras/front-door/event.jpg", headers=AUTH)
     assert resp.status == 404
-
-
-async def test_event_image_served(aiohttp_client, runtime):
-    events = runtime.settings.data_dir / "events"
-    events.mkdir(parents=True, exist_ok=True)
-    (events / "front-door.jpg").write_bytes(b"\xff\xd8event")
-    client = await aiohttp_client(build_app(runtime))
-    resp = await client.get("/api/cameras/front-door/event.jpg", headers=AUTH)
-    assert resp.status == 200
-    assert resp.headers["Content-Type"] == "image/jpeg"
-    assert await resp.read() == b"\xff\xd8event"

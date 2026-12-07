@@ -11,8 +11,10 @@ import logging
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.typing import ConfigType
 
 from .coordinator import BaseusCoordinator
+from .motion import MotionImageView
 
 type BaseusConfigEntry = ConfigEntry[BaseusCoordinator]
 
@@ -30,6 +32,12 @@ PLATFORMS: list[Platform] = [
     Platform.EVENT,
     Platform.IMAGE,
 ]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Set up the authenticated motion thumbnail endpoint."""
+    hass.http.register_view(MotionImageView)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: BaseusConfigEntry) -> bool:

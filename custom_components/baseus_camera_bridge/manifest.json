@@ -4,10 +4,11 @@
   "categories": ["hubs_protocols", "security_safety"],
   "codeowners": ["@al-wi"],
   "config_flow": true,
+  "dependencies": ["http"],
   "documentation": "https://github.com/al-wi/baseus-camera-bridge",
   "integration_type": "hub",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/al-wi/baseus-camera-bridge/issues",
   "requirements": [],
-  "version": "0.4.0"
+  "version": "0.4.1"
 }

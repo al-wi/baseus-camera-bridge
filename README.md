@@ -116,10 +116,14 @@ directly.
 ## Automation example: send a motion snapshot to your phone
 
 Paste this into **Edit in YAML** for a new automation. Replace the motion
-event, lock, and last-motion image entities with your own, and choose your
-Home Assistant Companion App `notify.mobile_app_*` action.
-Set both dashboard paths to a view in your Home Assistant, or remove them
-if you do not want the notification to open a dashboard.
+event and lock entities, and choose your Home Assistant Companion App
+`notify.mobile_app_*` action. Set both dashboard paths to a view in your Home
+Assistant, or remove them if you do not want the notification to open a dashboard.
+
+Update both the bridge app and the integration. Use the event's `image_url`
+instead of a fixed `/api/image_proxy/...` URL so each alert shows the right
+event. If the bridge could not download the thumbnail, the alert is text only.
+Thumbnails stay in the bridge's recent-event cache, not in a recordings folder.
 
 The automation ignores motion events that are 60 seconds old or older and
 only notifies while the door is locked. Remove the lock condition if you want
@@ -127,18 +131,19 @@ notifications regardless of lock state.
 
 ```yaml
 alias: 'Camera: Motion notification'
-description: Sends the last motion image to your phone
+description: Sends a motion alert with its own image when available
 triggers:
   - trigger: state
     entity_id: event.backyard_motion
-    not_to:
-      - unknown
-      - unavailable
+    attribute: event_id
 conditions:
   - condition: template
     value_template: >
-      {% set at = trigger.to_state.attributes.get('at') | as_datetime(default=none) %}
-      {{ at is not none and (now() - at).total_seconds() < 60 }}
+      {% set event = trigger.to_state %}
+      {% set at = (event.attributes.get('at') if event else none) | as_datetime(default=none) %}
+      {{ trigger.from_state is not none and at is not none
+         and event.attributes.get('event_id') is not none
+         and (now() - at).total_seconds() < 60 }}
   - condition: state
     entity_id: lock.front_door
     state: locked
@@ -149,15 +154,13 @@ actions:
       message: >
         Motion at {{ trigger.to_state.attributes.at | as_timestamp(default=none)
         | timestamp_custom('%H:%M:%S', default='?') }}
-      data:
-        image: /api/image_proxy/image.backyard_last_motion
-        tag: backyard_motion
-        group: cameras
-        url: /lovelace/cameras
-        clickAction: /lovelace/cameras
-        channel: Motion
+      data: >-
+        {% set notice = {'group': 'cameras', 'url': '/lovelace/cameras',
+                         'clickAction': '/lovelace/cameras', 'channel': 'Motion'} %}
+        {% set image = trigger.to_state.attributes.get('image_url') %}
+        {{ dict(notice, image=image) if image else notice }}
 mode: queued
-max: 10
+max: 20
 max_exceeded: silent
 ```
 

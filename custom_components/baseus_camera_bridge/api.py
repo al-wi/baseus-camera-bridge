@@ -105,9 +105,12 @@ class BaseusBridgeClient:
                                    body.get("message", ""))
             return await resp.json()
 
-    async def async_event_image(self, slug: str) -> bytes | None:
-        """``GET /api/cameras/<slug>/event.jpg``; ``None`` when there is none."""
-        resp = await self._get(f"/api/cameras/{slug}/event.jpg", 10)
+    async def async_event_image(self, slug: str, *, event_id: str | None = None) -> bytes | None:
+        """Fetch a motion thumbnail, optionally for a specific event."""
+        path = f"/api/cameras/{slug}/event.jpg"
+        if event_id is not None:
+            path = f"{path}?id={event_id}"
+        resp = await self._get(path, 10)
         async with resp:
             if resp.status == 404:
                 return None

@@ -1,9 +1,4 @@
-"""Event platform: one motion event entity per camera.
-
-The app reports motion as a ``DeviceNotify``/``EventThumb`` message from the
-device; it buffers the last one and its thumbnail, and ``/api/state`` carries it
-per camera. This entity turns each new timestamp into a fired event.
-"""
+"""Publish each recent Baseus motion event as a Home Assistant event state."""
 from __future__ import annotations
 
 from homeassistant.components.event import EventDeviceClass, EventEntity
@@ -14,6 +9,7 @@ from homeassistant.util import dt as dt_util
 
 from .coordinator import BaseusCoordinator
 from .entity import BaseusEntity
+from .motion import MOTION_IMAGE_URL
 
 MOTION = "motion"
 
@@ -53,28 +49,46 @@ class BaseusMotionEvent(BaseusEntity, EventEntity):
         BaseusEntity.__init__(self, coordinator, slug)
         EventEntity.__init__(self)
         self._attr_unique_id = f"{slug}_motion"
-        self._last_seen: float | None = None
+        self._seen: set[str] = set()
 
     @property
     def _control_key(self) -> str:
         return MOTION
 
     async def async_added_to_hass(self) -> None:
-        """Remember the stored event so it is not replayed on setup."""
+        """Skip events the bridge already held when this entity was added."""
         await super().async_added_to_hass()
-        event = (self.target or {}).get("last_event") or {}
-        self._last_seen = event.get("at")
+        self._seen = {event["id"] for event in (self.target or {}).get("motion_events", ())}
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        event = (self.target or {}).get("last_event") or {}
-        at = event.get("at")
-        if at is not None and (self._last_seen is None or at > self._last_seen):
-            self._last_seen = at
-            self._trigger_event(MOTION, {
-                "at": dt_util.utc_from_timestamp(at).isoformat(),
-                "channel": event.get("channel"),
-                "sn": event.get("sn"),
-                "has_image": event.get("has_image"),
-            })
-        super()._handle_coordinator_update()
+        target = self.target
+        if target is None:
+            super()._handle_coordinator_update()
+            return
+
+        events = target.get("motion_events", ())
+        seen, self._seen = self._seen, {event["id"] for event in events}
+        published = False
+        for event in events:
+            event_id = event["id"]
+            if event_id in seen:
+                continue
+            attrs = {
+                "event_id": event_id,
+                "at": dt_util.utc_from_timestamp(event["at"]).isoformat(),
+                "channel": event["channel"],
+                "sn": event["sn"],
+                "has_image": event["has_image"],
+            }
+            if event["has_image"]:
+                attrs["image_url"] = MOTION_IMAGE_URL.format(
+                    entry_id=self.coordinator.entry.entry_id,
+                    slug=self._target_id,
+                    event_id=event_id,
+                )
+            self._trigger_event(MOTION, attrs)
+            super()._handle_coordinator_update()
+            published = True
+        if not published:
+            super()._handle_coordinator_update()

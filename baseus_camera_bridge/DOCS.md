@@ -71,12 +71,17 @@ curl -s -H "Authorization: Bearer $TOKEN" http://<ha-host>:8780/api/state | jq
 | `/api/controls` | POST | `{"target":"<camera slug>","control":"<key>","value":…}` |
 | `/api/cameras/<slug>/snapshot` | GET | Latest snapshot JPEG. |
 | `/api/cameras/<slug>/snapshot` | POST | Capture a fresh JPEG over the live stream, starting it on demand. No request body or cached fallback. |
-| `/api/cameras/<slug>/event.jpg` | GET | Thumbnail of the last motion event. |
+| `/api/cameras/<slug>/event.jpg` | GET | JPEG for the latest motion event, or an exact event when `?id=<event id>` is set. Returns `404` if that event has no cached JPEG. |
 | `/api/refresh` | POST | Force a cloud refresh and a control poll. |
 
 Error codes: `401 unauthorized`, `404 unknown_target` / `unknown_control`,
 `400 invalid_value`, `503 control_unavailable`, `502 not_applied` / `snapshot_failed`,
 `504 snapshot_timeout`.
+
+Each camera in `/api/state` includes `motion_events` in publication order and
+`last_event` for the latest camera timestamp. The bridge keeps the last 16
+published events per camera in memory. Thumbnails larger than 512 KiB are not
+cached. A bridge restart clears the cache.
 
 Other applications can use this API directly instead of the integration.
 

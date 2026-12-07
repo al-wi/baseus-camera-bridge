@@ -284,9 +284,8 @@ async def test_json_round_trip_of_a_published_body(service, monkeypatch):
 
 
 # --- motion events ---------------------------------------------------------
-async def test_motion_event_stores_the_thumbnail(service, monkeypatch, tmp_path):
+async def test_motion_event_stores_the_thumbnail(service, monkeypatch):
     attach(service, monkeypatch)
-    service.settings.data_dir = tmp_path
     monkeypatch.setattr(service, "_download",
                         lambda url: asyncio.sleep(0, result=b"\xff\xd8thumb"))
 
@@ -299,15 +298,14 @@ async def test_motion_event_stores_the_thumbnail(service, monkeypatch, tmp_path)
     })
     await asyncio.sleep(0.05)
 
-    event = service.last_event(CAMERA)
+    event, = service.motion_events(CAMERA)
     assert event["at"] == 1796507104.677
     assert event["has_image"] is True
-    assert (tmp_path / "events" / "haust-r.jpg").read_bytes() == b"\xff\xd8thumb"
+    assert service.motion_image(CAMERA, event["id"]) == b"\xff\xd8thumb"
 
 
-async def test_motion_event_matches_by_sn_not_channel(service, monkeypatch, tmp_path):
+async def test_motion_event_matches_by_sn_not_channel(service, monkeypatch):
     attach(service, monkeypatch)
-    service.settings.data_dir = tmp_path
     monkeypatch.setattr(service, "_download",
                         lambda url: asyncio.sleep(0, result=b"\xff\xd8thumb"))
     # The device reports channel 0 for this camera, while we know it as channel 1.
@@ -315,7 +313,8 @@ async def test_motion_event_matches_by_sn_not_channel(service, monkeypatch, tmp_
                          "payload": {"sn": "CAM1", "thumb_url": "https://x/y.jpg",
                                      "thumb_create": 1796507104677, "channel": 0}})
     await asyncio.sleep(0.05)
-    assert service.last_event(CAMERA) is not None
+    event, = service.motion_events(CAMERA)
+    assert event["sn"] == CAMERA.camera_sn
 
 
 async def test_motion_event_for_an_unknown_camera_is_ignored(service, monkeypatch):
@@ -324,18 +323,35 @@ async def test_motion_event_for_an_unknown_camera_is_ignored(service, monkeypatc
                          "payload": {"sn": "OTHER", "thumb_url": "https://x/y.jpg",
                                      "thumb_create": 1, "channel": 0}})
     await asyncio.sleep(0.05)
-    assert service.last_event(CAMERA) is None
+    assert not service.motion_events(CAMERA)
 
 
-async def test_motion_event_without_a_url_still_records_time(service, monkeypatch, tmp_path):
+async def test_motion_event_without_a_url_still_records_time(service, monkeypatch):
     attach(service, monkeypatch)
-    service.settings.data_dir = tmp_path
     service._on_message({"method": "DeviceNotify", "notifyId": "EventThumb",
                          "payload": {"sn": "CAM1", "thumb_create": 1796507104677}})
     await asyncio.sleep(0.05)
-    event = service.last_event(CAMERA)
+    event, = service.motion_events(CAMERA)
     assert event["at"] == 1796507104.677
     assert event["has_image"] is False
+
+
+async def test_motion_history_evicts_old_attachments_without_aliasing(service, monkeypatch):
+    async def download(url):
+        return url.encode()
+
+    monkeypatch.setattr(service, "_download", download)
+    await service._store_event(CAMERA, {"thumb_create": 0, "thumb_url": "oldest"})
+    first, = service.motion_events(CAMERA)
+    limit = control_mod.MOTION_HISTORY_SIZE
+    for i in range(1, limit + 1):
+        await service._store_event(CAMERA, {"thumb_create": i, "thumb_url": str(i)})
+    await service._store_event(CAMERA, {"thumb_create": limit, "thumb_url": "duplicate"})
+
+    events = service.motion_events(CAMERA)
+    assert [event["at"] for event in events] == [i / 1000 for i in range(1, limit + 1)]
+    assert service.motion_image(CAMERA, first["id"]) is None
+    assert service.motion_image(CAMERA, events[-1]["id"]) == str(limit).encode()
 
 
 # --- spotlight goes out as an AppAction ------------------------------------

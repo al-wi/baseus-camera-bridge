@@ -12,7 +12,7 @@ from aiohttp import web
 
 from . import __version__
 from .cloud import Camera, Station, station_telemetry, telemetry
-from .control import EVENT_DIR, ControlNotApplied, ControlService, ControlUnavailable
+from .control import ControlNotApplied, ControlService, ControlUnavailable
 from .controls import CONTROLS, spec_for
 from .mqtt import MqttError
 from .snapshot import SnapshotError, capture_live_snapshot
@@ -46,17 +46,18 @@ class Runtime:
             }
             for station in self.stations
         ]
-        cameras = [
-            {
+        cameras = []
+        for cam in self.cameras:
+            events = self.control.motion_events(cam)
+            cameras.append({
                 "slug": cam.slug, "name": cam.name, "sn": cam.camera_sn,
                 "station_sn": cam.station_sn, "channel": cam.channel,
                 "model": cam.model, "online": cam.online,
                 **telemetry({**(cam.info or {}), **self.control.device_state(cam)}),
                 "controls": self.control.controls(cam),
-                "last_event": self.control.last_event(cam),
-            }
-            for cam in self.cameras
-        ]
+                "motion_events": events,
+                "last_event": max(reversed(events), key=lambda event: event["at"], default=None),
+            })
         return {
             "version": __version__,
             "instance_id": self.instance_id,
@@ -168,15 +169,18 @@ async def _controls(request: web.Request) -> web.Response:
 
 
 async def _event_image(request: web.Request) -> web.Response:
-    """The thumbnail of the last motion event, cached by the app."""
+    """Serve the specified motion thumbnail or the latest event's thumbnail."""
     if not _authorized(request):
         return _unauthorized()
     runtime = request.app[RUNTIME_KEY]
     slug = request.match_info["slug"]
-    path = runtime.settings.data_dir / EVENT_DIR / f"{slug}.jpg"
-    if not path.is_file():
+    camera = _lookup(runtime, slug)
+    if not isinstance(camera, Camera):
+        return _error(404, "unknown_target", f"unknown camera {slug!r}")
+    image = runtime.control.motion_image(camera, request.query.get("id"))
+    if not image:
         return _error(404, "no_event", f"no motion event image for {slug!r}")
-    return web.FileResponse(path, headers={"Content-Type": "image/jpeg"})
+    return web.Response(body=image, content_type="image/jpeg")
 
 
 async def _snapshot(request: web.Request) -> web.Response:

@@ -18,6 +18,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections import OrderedDict
+from uuid import uuid4, uuid5
 
 import aiohttp
 
@@ -30,7 +32,8 @@ log = logging.getLogger(__name__)
 
 WAKE_WAIT = 15.0       # a sleeping camera can take this long to report in
 WAKE_FRESH = 45.0      # a device seen this recently does not need a wake
-EVENT_DIR = "events"   # /data/events/<slug>.jpg holds the last motion thumbnail
+MOTION_HISTORY_SIZE = 16  # per camera, evict the oldest published event first
+MAX_THUMBNAIL_BYTES = 512 * 1024
 EVENT_TIMEOUT = 15.0   # the thumbnail URL is a pre-signed S3 GET (30 min)
 # The first write after a long idle has to survive the wake: measured 20-25 s
 # on an N1 Plus, so the reply window has to be wider than the wait.
@@ -61,7 +64,9 @@ class ControlService:
         self._last_seen: dict[str, float] = {}
         self._pending: dict[int, asyncio.Future] = {}
         self._events: dict[str, asyncio.Event] = {}
-        self._last_event: dict[str, dict] = {}
+        self._motion_namespace = uuid4()
+        self._pending_motion: set[str] = set()
+        self._motion: dict[str, OrderedDict[str, tuple[dict, bytes | None]]] = {}
         self._lock = asyncio.Lock()
         self.seed(stations, cameras)
 
@@ -173,24 +178,36 @@ class ControlService:
         return None
 
     async def _store_event(self, camera: Camera, payload: dict) -> None:
-        """Keep the last motion event and its thumbnail for one camera."""
+        """Publish the event only when its own thumbnail is ready or has failed."""
         created = payload.get("thumb_create")
         at = (float(created) / 1000) if isinstance(created, (int, float)) else time.time()
-        path = self.settings.data_dir / EVENT_DIR / f"{camera.slug}.jpg"
-        url = payload.get("thumb_url") or ""
-        image = await self._download(url) if url else None
-        if image:
-            try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                await asyncio.to_thread(path.write_bytes, image)
-            except OSError as err:
-                log.warning("cannot store the event image for %s: %s", camera.slug, err)
-        self._last_event[camera.camera_sn] = {
+        source_id = payload.get("thumb_path") or created
+        event_id = (
+            uuid5(self._motion_namespace, f"{camera.camera_sn}:{source_id}").hex
+            if source_id is not None
+            else uuid4().hex
+        )
+        events = self._motion.get(camera.camera_sn)
+        if events is None:
+            events = self._motion[camera.camera_sn] = OrderedDict()
+        if event_id in events or event_id in self._pending_motion:
+            return
+
+        self._pending_motion.add(event_id)
+        try:
+            url = payload.get("thumb_url")
+            image = await self._download(url) if url else None
+        finally:
+            self._pending_motion.remove(event_id)
+        events[event_id] = ({
+            "id": event_id,
             "at": at,
             "sn": camera.camera_sn,
             "channel": payload.get("channel"),
-            "has_image": bool(image) or path.exists(),
-        }
+            "has_image": bool(image),
+        }, image)
+        if len(events) > MOTION_HISTORY_SIZE:
+            events.popitem(last=False)
         log.info("motion event on %s at %.0f", camera.slug, at)
 
     async def _download(self, url: str) -> bytes | None:
@@ -201,13 +218,30 @@ class ControlService:
                     if resp.status >= 400:
                         log.warning("event thumbnail: HTTP %s", resp.status)
                         return None
-                    return await resp.read()
-        except Exception as err:  # noqa: BLE001 - the event itself still counts
-            log.warning("event thumbnail download failed: %s", err)
-            return None
+                    try:
+                        await resp.content.readexactly(MAX_THUMBNAIL_BYTES + 1)
+                    except asyncio.IncompleteReadError as err:
+                        return err.partial or None
+                    log.warning("motion thumbnail exceeds %d bytes", MAX_THUMBNAIL_BYTES)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            log.warning("motion thumbnail download failed: %s", type(err).__name__)
+        return None
 
-    def last_event(self, camera: Camera) -> dict | None:
-        return self._last_event.get(camera.camera_sn)
+    def motion_events(self, camera: Camera) -> list[dict]:
+        """Return recent events in publication order, without image bytes."""
+        events = self._motion.get(camera.camera_sn)
+        return [event for event, _ in events.values()] if events else []
+
+    def motion_image(self, camera: Camera, event_id: str | None) -> bytes | None:
+        """Return only the requested event's image, never another event's image."""
+        events = self._motion.get(camera.camera_sn)
+        if not events:
+            return None
+        if event_id is None:
+            return max(reversed(events.values()), key=lambda pair: pair[0]["at"])[1]
+        if match := events.get(event_id):
+            return match[1]
+        return None
 
     def _resolve_reply(self, body: dict) -> None:
         seq = body.get("seq")
