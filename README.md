@@ -58,6 +58,9 @@ If a camera is missing or the stream does not start, see the
 details and the list of verified controls, see the
 [protocol reference](docs/PROTOCOL.md).
 
+If the siren or spotlight does not respond, check the
+[motion prerequisites](baseus_camera_bridge/DOCS.md#siren-and-spotlight).
+
 ## Automation examples
 
 - [Control motion detection from a door lock](#automation-example-control-motion-detection-from-a-door-lock)

@@ -106,8 +106,8 @@ addressed to the base.
 
 ## 2. Verified controls
 
-All seven are **camera level**: the message is addressed to the camera's SN and
-the camera's `child_product_id` (`QRTHWZRICN` for the N1 Plus). `PIR` and
+These controls are **camera level**: the message is addressed to the camera's
+SN and its `child_product_id` (`QRTHWZRICN` for the N1 Plus). `PIR` and
 `scene_mode` are objects, so a write sends the whole object with the sibling
 fields preserved.
 
@@ -137,8 +137,12 @@ Notes and evidence:
   shipped: it needs a schedule plan and was not verified.
 * `siren` is `alert_voice`, the live view's alarm toggle
   (`LiveViewModel.y()` → `sendAppControl(expands, 90005, {"alert_voice": i})`).
-  Its *audible* effect was not triggered (no consent); the write/read-back pair
-  was verified.
+  Earlier tests verified the write and read-back, not the sound. In a user
+  test on an N1 Plus behind an H1 HomeStation, opening the Baseus live view
+  made the switch appear in Home Assistant. Starting the siren in the app
+  sounded it and changed the Home Assistant switch state. Both siren and
+  spotlight required motion detection to be enabled and a motion event to
+  occur before they could start. The activation window is unmeasured.
 * `spotlight` is the only control that is **not** an `AppControl`: the app's
   live-view button sends `AppAction` / `actionId: "VisualSwitch"` / msgType
   `90004` with `{"vision_state": z ? 5 : 6, "spotlight_bri": 50}`
@@ -165,8 +169,7 @@ Notes and evidence:
   (`AudioSettingFragment:292` → `setSpeaker_volProc`, msgType `10015`); the
   cloud device info carries `speaker_vol`, so the number is seeded at discovery.
   ***Verified on the user's N1 Plus, 2026-12-06:** the slider applies and reads
-  back. Its audible effect is still unmeasured (same speaker as the siren,
-  which was never sounded).
+  back. The effect on sound level is still unmeasured.
 * Wake behaviour: after a few minutes idle a battery camera stops answering. The
   service sends `WatchDevice` first and waits up to 6 s; without it a write gets
   no reply at all. A write is only re-woken when the device has been quiet for
@@ -327,8 +330,8 @@ firmware sensors stay unavailable.
   found (`SET 329` is unsupported on both the base and the camera).
 * `night_vision` value `3`: rejected (`errno 2`); only `0`, `1`, `2` exist.
 * `security_mode` `custom` (mode `3`): requires a schedule plan; not shipped.
-* The siren's audible effect: not triggered (no consent). The write/read-back
-  pair works.
+* Audible siren activation from a Home Assistant switch action: not verified
+  independently of the Baseus live-view test.
 * Motion sensitivity is a 0–100 number; the app's slider produces arbitrary
   values (`40`, `55`, `70`, `78`, `92` were observed), so no fixed step ladder
   is assumed.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+* The camera's **Siren on detection** switch is now named **Siren**. Existing
+  entity IDs are unchanged. The app guide explains when the siren and spotlight
+  can start.
+
 ## 0.4.1
 
 * Motion alerts can attach the JPEG for the exact event. If the download fails,

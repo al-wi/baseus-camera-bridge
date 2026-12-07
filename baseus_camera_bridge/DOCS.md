@@ -87,13 +87,10 @@ Other applications can use this API directly instead of the integration.
 
 ## Controls
 
-The seven controls (security mode, camera on/off, motion detection, motion
-sensitivity, status light, night vision, alarm voice, spotlight, spotlight brightness,
-speaker volume) are applied over **Baseus's
-MQTT broker** — the same transport the Baseus app uses. This is not the local P2P
-protocol: the HomeStation acknowledges the local write commands and then ignores
-them, which is measured and documented in
-[../docs/PROTOCOL.md](../docs/PROTOCOL.md).
+Device controls use **Baseus's MQTT broker**, the same transport as the Baseus
+app. The HomeStation acknowledges local P2P writes but does not apply them.
+See the [protocol reference](../docs/PROTOCOL.md) for the control list and
+verification details.
 
 Consequences:
 
@@ -106,6 +103,23 @@ Consequences:
   mismatch is reported as `502 not_applied` instead of silently succeeding.
 * `/api/state` also carries live battery, charging and Wi-Fi values from the
   device's MQTT notifications.
+
+### Siren and spotlight
+
+**Siren** controls the camera's sound, not the HomeStation's alarm. It does
+not configure the camera to sound automatically on motion. Existing Home
+Assistant entity IDs are unchanged by the rename from **Siren on detection**.
+
+On a tested N1 Plus connected to an H1 HomeStation, the **Siren** and
+**Spotlight** could start only after the camera detected motion. Enable
+**Motion detection** and trigger motion before testing these switches. If the
+**Siren** switch is missing, open that camera's live view in the Baseus app.
+The switch appeared once the camera reported its state on the tested setup.
+
+For an automation, use that camera's motion event as the trigger rather than
+turning the switches on when a lock changes. A motion notification confirms
+detection, not that the siren sounded. The activation window and behavior on
+other models have not been verified.
 
 ## One account, one session
 
