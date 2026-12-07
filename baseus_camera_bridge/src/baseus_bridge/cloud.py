@@ -25,6 +25,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Lock
 
 import requests
 from Crypto.Cipher import PKCS1_v1_5
@@ -149,6 +150,8 @@ class BaseusCloud:
         self.resolved_region: str | None = None
         self._host: str | None = None
         self._session = requests.Session()
+        # Discovery and MQTT setup share one session across worker threads.
+        self._request_lock = Lock()
         self.session_path = session_path
         self._last_relogin = 0.0
         self._load_session()
@@ -274,19 +277,20 @@ class BaseusCloud:
 
     def raw_device_list(self) -> dict:
         """GetUserDeviceList, re-logging in once if the token went stale."""
-        if not self.token:
-            self.login()
-        if not self._host:
-            self._host = self._resolve_host()
-        resp = self._fetch_device_list()
-        if (resp.get("payload") or {}).get("device_list") is None:
-            code = resp.get("code")
-            msg = resp.get("msg") or resp.get("message")
-            self._relogin(code, msg)
+        with self._request_lock:
+            if not self.token:
+                self.login()
+            if not self._host:
+                self._host = self._resolve_host()
             resp = self._fetch_device_list()
             if (resp.get("payload") or {}).get("device_list") is None:
-                raise CloudError(f"device list failed: code={code} msg={msg}")
-        return resp
+                code = resp.get("code")
+                msg = resp.get("msg") or resp.get("message")
+                self._relogin(code, msg)
+                resp = self._fetch_device_list()
+                if (resp.get("payload") or {}).get("device_list") is None:
+                    raise CloudError(f"device list failed: code={code} msg={msg}")
+            return resp
 
     def _relogin(self, code, msg) -> None:
         """Log in again, at most once per cooldown window.
@@ -305,7 +309,6 @@ class BaseusCloud:
         self._last_relogin = now
         log.warning("cloud session rejected (code=%s msg=%s); logging in again, "
                     "which ends the phone app's session", code, msg)
-        self.token = None
         self.login()
 
     def _fetch_device_list(self) -> dict:
@@ -319,18 +322,19 @@ class BaseusCloud:
 
     def _xm_post(self, action: str, body_obj: dict) -> dict:
         """Signed XM request for an arbitrary Action (same envelope as reads)."""
-        if not self.token:
-            self.login()
-        if not self._host:
-            self._host = self._resolve_host()
-        data = json.dumps(body_obj, separators=(",", ":")).encode()
-        r = self._session.post(self._host, headers=self._xm_headers(action),
-                               data=data, timeout=self.timeout)
-        try:
-            return r.json()
-        except ValueError:
-            return {"result": False, "code": -1,
-                    "_http": r.status_code, "_text": (r.text or "")[:200]}
+        with self._request_lock:
+            if not self.token:
+                self.login()
+            if not self._host:
+                self._host = self._resolve_host()
+            data = json.dumps(body_obj, separators=(",", ":")).encode()
+            r = self._session.post(self._host, headers=self._xm_headers(action),
+                                   data=data, timeout=self.timeout)
+            try:
+                return r.json()
+            except ValueError:
+                return {"result": False, "code": -1,
+                        "_http": r.status_code, "_text": (r.text or "")[:200]}
 
     # --- high-level discovery ---
     def discover(self) -> tuple[list[Station], list[Camera]]:

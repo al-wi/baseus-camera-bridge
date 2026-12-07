@@ -63,6 +63,7 @@ async def test_listen_prints_what_the_broker_pushes(monkeypatch, capsys):
 async def test_listen_fails_when_the_broker_refuses(monkeypatch):
     params = MqttParams(host="h", port=8883, username="u", password="p",
                         client_id="c", publish="pub", subscribe="sub")
+    stopped = False
 
     class FakeCloud:
         token = "t"
@@ -78,7 +79,8 @@ async def test_listen_fails_when_the_broker_refuses(monkeypatch):
             return False
 
         def stop(self) -> None:
-            return None
+            nonlocal stopped
+            stopped = True
 
     monkeypatch.setattr(cli, "_cloud", lambda settings: FakeCloud())
     monkeypatch.setattr(cli, "fetch_params", lambda cloud: params)
@@ -86,3 +88,4 @@ async def test_listen_fails_when_the_broker_refuses(monkeypatch):
 
     with pytest.raises(SystemExit):
         await cli._listen(make_settings(), 0.01)
+    assert stopped

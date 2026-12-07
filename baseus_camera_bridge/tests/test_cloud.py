@@ -134,6 +134,35 @@ def test_rejected_session_logs_in_once_then_backs_off(tmp_path, monkeypatch):
     assert len(logins) == 2
 
 
+def test_failed_relogin_does_not_make_mqtt_setup_bypass_the_cooldown(tmp_path, monkeypatch):
+    _store(tmp_path, "stale")
+    client = _client(tmp_path)
+    logins = []
+    tokens = []
+
+    def fail_login():
+        logins.append(1)
+        raise CloudError("login endpoint down")
+
+    class Response:
+        def json(self):
+            return {"code": 4011}
+
+    def post(url, *, headers, data, timeout):
+        tokens.append(headers["Authorization"])
+        return Response()
+
+    monkeypatch.setattr(client, "login", fail_login)
+    monkeypatch.setattr(client._session, "post", post)
+    with pytest.raises(CloudError, match="login endpoint down"):
+        client.raw_device_list()
+    assert client._xm_post("GetUserMQTTS", {}) == {"code": 4011}
+    with pytest.raises(CloudError, match="will not log in again"):
+        client.raw_device_list()
+    assert logins == [1]
+    assert tokens == ["stale", "stale", "stale"]
+
+
 def test_session_file_is_private(tmp_path, monkeypatch):
     import stat
 

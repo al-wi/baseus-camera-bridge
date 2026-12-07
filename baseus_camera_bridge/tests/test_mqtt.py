@@ -4,13 +4,21 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
+import requests
+from paho.mqtt.packettypes import PacketTypes
+from paho.mqtt.reasoncodes import ReasonCode
 
 from baseus_bridge import control as control_mod
-from baseus_bridge.cloud import Camera, Station
+from baseus_bridge import mqtt as mqtt_mod
+from baseus_bridge.api import Runtime, build_app
+from baseus_bridge.cloud import BaseusCloud, Camera, Station
 from baseus_bridge.config import Settings
 from baseus_bridge.control import ControlNotApplied, ControlService
 from baseus_bridge.controls import spec_for
@@ -60,6 +68,7 @@ class FakeClient:
         self.wakes: list[dict] = []
         self.connected = asyncio.Event()
         self.connected.set()
+        self.last_error = None
         self._seq = 0
 
     def next_seq(self) -> int:
@@ -110,7 +119,6 @@ def service(monkeypatch):
 def attach(svc, monkeypatch, **kwargs) -> FakeClient:
     client = FakeClient(svc, asyncio.get_running_loop(), **kwargs)
     svc.client = client
-    svc.link = "connected"
     # The device just talked, so writes skip the wake wait; the wake test sets
     # an old timestamp explicitly.
     svc._last_seen[CAMERA.camera_sn] = time.monotonic()
@@ -151,10 +159,18 @@ def test_fetch_params_requires_every_field():
 
     class Bad(Cloud):
         def _xm_post(self, action, body):
-            return {"payload": {"host": "h"}}
+            return {"payload": {"host": "h", "password": "do-not-log"}}
 
-    with pytest.raises(MqttError):
+    with pytest.raises(MqttError) as exc:
         fetch_params(Bad())
+    assert "do-not-log" not in str(exc.value)
+
+
+@pytest.mark.parametrize("port", [65536, "bad-port"])
+def test_fetch_params_rejects_unusable_ports(port):
+    cloud = SimpleNamespace(_xm_post=lambda *_: {"payload": asdict(PARAMS) | {"port": port}})
+    with pytest.raises(MqttError, match="invalid port"):
+        fetch_params(cloud)
 
 
 # --- writing ---------------------------------------------------------------
@@ -265,10 +281,112 @@ def test_seed_fills_a_new_device_from_the_cloud(service):
                                        "spotlight_brightness": 50}
 
 
-def test_state_reports_the_link(service):
-    service.link = "error"
-    service.last_error = "boom"
-    assert service.state() == {"control_session": "error", "last_error": "boom"}
+async def test_mqtt_recovers_and_resumes_controls_and_motion(
+    aiohttp_client, tmp_path, monkeypatch,
+):
+    settings = make_settings(data_dir=tmp_path)
+    session_file = tmp_path / "session.json"
+    session_file.write_text(json.dumps({"token": "stored", "host": "https://cloud"}))
+    cloud = BaseusCloud("a", "p", session_path=session_file)
+    loop = asyncio.get_running_loop()
+    retry_started = asyncio.Event()
+    allow_fetch = Event()
+    tokens = []
+
+    def fetch(url, *, headers, data, timeout):
+        assert headers["Action"] == "GetUserMQTTS"
+        tokens.append(headers["Authorization"])
+        if len(tokens) == 1:
+            raise requests.ConnectionError("Baseus API is temporarily down")
+        loop.call_soon_threadsafe(retry_started.set)
+        assert allow_fetch.wait(4)
+        return SimpleNamespace(json=lambda: {"payload": asdict(PARAMS)})
+
+    monkeypatch.setattr(cloud._session, "post", fetch)
+    monkeypatch.setattr(control_mod, "MQTT_RETRY_MIN", 0.01)
+    transport_started = asyncio.Event()
+    paho = Mock()
+    paho.subscribe.return_value = (0, 1)
+
+    def start_transport():
+        paho.on_connect_fail(paho, None)
+        transport_started.set()
+
+    def emit(body):
+        paho.on_message(paho, None, SimpleNamespace(payload=json.dumps(body).encode()))
+
+    def apply(topic, message, qos):
+        body = json.loads(message)
+        emit({"method": "AppControlReply", "seq": body["seq"], "result": True,
+              "payload": body["payload"], "expands": {"sn": body["expands"]["sn"]}})
+        return SimpleNamespace(rc=0)
+
+    paho.loop_start.side_effect = start_transport
+    paho.publish.side_effect = apply
+    monkeypatch.setattr(mqtt_mod.mqtt, "Client", lambda **kwargs: paho)
+    service = ControlService(settings, [STATION], [CAMERA], cloud=cloud)
+    runtime = Runtime(settings, "iid", [CAMERA], [STATION], service, None)
+    api = await aiohttp_client(build_app(runtime))
+    auth = {"Authorization": "Bearer tok"}
+
+    async def read_state():
+        async with api.get("/api/state", headers=auth) as response:
+            assert response.status == 200
+            return await response.json()
+
+    def connect():
+        paho.on_connect(paho, None, None, 0)
+
+    def acknowledge(code):
+        paho.on_subscribe(paho, None, 1, [ReasonCode(PacketTypes.SUBACK, identifier=code)], None)
+
+    service.start()
+    try:
+        async with asyncio.timeout(4):
+            await retry_started.wait()
+            state = (await read_state())["stations"][0]
+            assert state["control_session"] == "error"
+            assert "settings unavailable" in state["last_error"]
+            allow_fetch.set()
+            await transport_started.wait()
+            state = (await read_state())["stations"][0]
+            assert state["control_session"] == "error"
+            assert "cannot connect" in state["last_error"]
+
+            connect()
+            assert (await read_state())["stations"][0]["control_session"] != "connected"
+            acknowledge(128)
+            assert "subscription refused" in (await read_state())["stations"][0]["last_error"]
+            paho.on_disconnect(paho, None, None, "lost connection")
+            connect()
+            acknowledge(1)
+            assert (await read_state())["stations"][0]["control_session"] == "connected"
+
+            paho.on_disconnect(paho, None, None, "lost connection")
+            state = (await read_state())["stations"][0]
+            assert state["control_session"] == "error"
+            assert "lost connection" in state["last_error"]
+            control = {"target": CAMERA.slug, "control": "status_led", "value": True}
+            async with api.post("/api/controls", json=control, headers=auth) as response:
+                assert response.status == 503
+
+            connect()
+            acknowledge(1)
+            emit({"method": "DeviceNotify", "notifyId": "EventThumb",
+                  "payload": {"sn": CAMERA.camera_sn, "thumb_create": 1234000},
+                  "expands": {"sn": CAMERA.camera_sn}})
+            async with api.post("/api/controls", json=control, headers=auth) as response:
+                assert response.status == 200
+                assert (await response.json())["value"] is True
+            state = await read_state()
+            assert state["stations"][0]["control_session"] == "connected"
+            assert state["stations"][0]["last_error"] is None
+            assert state["cameras"][0]["last_event"]["at"] == 1234
+            assert state["cameras"][0]["controls"]["status_led"] is True
+            assert tokens == ["stored", "stored"]
+    finally:
+        allow_fetch.set()
+        await service.stop()
 
 
 def test_unknown_reply_is_ignored(service):

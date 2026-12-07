@@ -56,8 +56,6 @@ def _cloud(settings: Settings) -> BaseusCloud:
 def _discover(settings: Settings, cloud: BaseusCloud | None = None):
     """Read the device list, reusing the stored account session when possible."""
     cloud = cloud or _cloud(settings)
-    if not cloud.token:
-        cloud.login()
     stations, cameras = cloud.discover()
     log.info("cloud session via %s; %d station(s), %d camera(s)",
              cloud.resolved_region, len(stations), len(cameras))
@@ -146,7 +144,6 @@ async def _serve() -> int:
         raise SystemExit(f"cannot start MediaMTX: {err}") from err
 
     control = ControlService(settings, stations, cameras, cloud=cloud)
-    await control.start()
 
     iid = instance_id(settings.data_dir)
 
@@ -165,11 +162,11 @@ async def _serve() -> int:
     await web.TCPSite(runner, "0.0.0.0", API_PORT).start()
     log.info("API listening on 0.0.0.0:%d (Bearer token required)", API_PORT)
 
-    await send_discovery(settings, iid)
-    _log_urls(settings, cameras)
-
+    control.start()
     refresher = asyncio.create_task(_refresh_loop(settings, runtime, mtx, cloud))
     try:
+        await send_discovery(settings, iid)
+        _log_urls(settings, cameras)
         rc = await mtx.wait()
         log.error("MediaMTX exited rc=%s", rc)
         return 1
@@ -256,9 +253,9 @@ async def _listen(settings: Settings, seconds: float) -> int:
 
     client = BaseusMqtt(params, loop=asyncio.get_running_loop(), on_message=on_message)
     client.start()
-    if not await asyncio.to_thread(client.wait_connected):
-        raise SystemExit("cannot connect to the Baseus MQTT broker")
     try:
+        if not await asyncio.to_thread(client.wait_connected):
+            raise SystemExit("cannot connect to the Baseus MQTT broker")
         await asyncio.sleep(seconds)
     finally:
         await asyncio.to_thread(client.stop)

@@ -94,9 +94,13 @@ verification details.
 
 Consequences:
 
-* Controls need the Baseus cloud (internet). **Live view stays fully local** and
-  keeps working when the cloud or your internet is down; only `/api/controls`
-  then answers `503 control_unavailable`.
+* Device controls and motion alerts need Baseus MQTT. After a temporary outage,
+  the bridge retries in the background. Live view and live snapshots stay local
+  for already discovered cameras. Control writes return `503 control_unavailable`
+  while MQTT is down.
+* The HomeStation's **Control session** sensor shows whether the bridge is
+  subscribed to Baseus MQTT. After reconnect, controls and new motion alerts
+  resume. Motion events missed during the outage are not replayed.
 * Battery cameras sleep. The app sends a `WatchDevice` wake before a write, so
   the first change after an idle period takes a few seconds.
 * Every write is confirmed against the device's own `AppControlReply`; a

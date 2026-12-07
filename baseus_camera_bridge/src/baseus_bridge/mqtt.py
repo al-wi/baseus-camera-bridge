@@ -62,13 +62,21 @@ class MqttParams:
 def fetch_params(cloud) -> MqttParams:
     """Ask the XM cloud for this account's broker endpoint and credentials."""
     resp = cloud._xm_post(ACTION, {})
-    payload = resp.get("payload") or {}
+    payload = resp.get("payload") if isinstance(resp, dict) else None
+    if not isinstance(payload, dict):
+        raise MqttError("GetUserMQTTS returned no broker settings")
     missing = [k for k in ("host", "port", "username", "password", "client_id",
                            "publish", "subscribe") if not payload.get(k)]
     if missing:
-        raise MqttError(f"GetUserMQTTS returned no {', '.join(missing)}: {resp}")
+        raise MqttError(f"GetUserMQTTS returned no {', '.join(missing)}")
+    try:
+        port = int(payload["port"])
+    except (ValueError, TypeError) as err:
+        raise MqttError("GetUserMQTTS returned an invalid port") from err
+    if not 1 <= port <= 65535:
+        raise MqttError("GetUserMQTTS returned an invalid port")
     return MqttParams(
-        host=str(payload["host"]), port=int(payload["port"]),
+        host=str(payload["host"]), port=port,
         username=str(payload["username"]), password=str(payload["password"]),
         client_id=str(payload["client_id"]), publish=str(payload["publish"]),
         subscribe=str(payload["subscribe"]),
@@ -121,6 +129,7 @@ class BaseusMqtt:
         self.loop = loop
         self.on_message = on_message
         self.connected = threading.Event()
+        self.last_error: str | None = None
         self.seq = 0
         self._lock = threading.Lock()
         self._client = mqtt.Client(
@@ -130,6 +139,8 @@ class BaseusMqtt:
         self._client.tls_set()
         self._client.reconnect_delay_set(min_delay=1, max_delay=60)
         self._client.on_connect = self._on_connect
+        self._client.on_connect_fail = self._on_connect_fail
+        self._client.on_subscribe = self._on_subscribe
         self._client.on_disconnect = self._on_disconnect
         self._client.on_message = self._on_message
 
@@ -191,16 +202,31 @@ class BaseusMqtt:
 
     # --- callbacks (paho thread) ---
     def _on_connect(self, client, userdata, flags, reason_code, properties=None):
-        if getattr(reason_code, "is_failure", False) or reason_code != 0:
-            log.warning("mqtt connect failed: %s", reason_code)
+        if reason_code != 0:
+            self.last_error = f"MQTT connection refused: {reason_code}"
+            log.warning("%s", self.last_error)
             return
-        log.info("mqtt connected to %s", self.params.url)
-        client.subscribe(self.params.subscribe, qos=1)
+        result, _ = client.subscribe(self.params.subscribe, qos=1)
+        if result != mqtt.MQTT_ERR_SUCCESS:
+            self.last_error = f"MQTT subscribe failed: {mqtt.error_string(result)}"
+            log.warning("%s", self.last_error)
+
+    def _on_connect_fail(self, client, userdata):
+        self.last_error = f"cannot connect to {self.params.url}"
+
+    def _on_subscribe(self, client, userdata, mid, reason_codes, properties):
+        if reason_codes[0].is_failure:
+            self.last_error = f"MQTT subscription refused: {reason_codes[0]}"
+            log.warning("%s", self.last_error)
+            return
+        self.last_error = None
         self.connected.set()
+        log.info("MQTT subscribed via %s", self.params.url)
 
     def _on_disconnect(self, client, userdata, flags, reason_code, properties=None):
-        log.warning("mqtt disconnected: %s", reason_code)
+        self.last_error = f"MQTT disconnected: {reason_code}"
         self.connected.clear()
+        log.warning("%s", self.last_error)
 
     def _on_message(self, client, userdata, message):
         try:

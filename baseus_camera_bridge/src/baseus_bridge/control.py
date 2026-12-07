@@ -19,11 +19,12 @@ import asyncio
 import logging
 import time
 from collections import OrderedDict
+from contextlib import suppress
 from uuid import uuid4, uuid5
 
 import aiohttp
 
-from .cloud import Camera, Station
+from .cloud import SESSION_FILE, BaseusCloud, Camera, CloudError, Station
 from .config import Settings
 from .controls import CONTROLS, ControlSpec
 from .mqtt import BaseusMqtt, MqttError, MqttParams, fetch_params
@@ -38,6 +39,8 @@ EVENT_TIMEOUT = 15.0   # the thumbnail URL is a pre-signed S3 GET (30 min)
 # The first write after a long idle has to survive the wake: measured 20-25 s
 # on an N1 Plus, so the reply window has to be wider than the wait.
 REPLY_TIMEOUT = 30.0
+MQTT_RETRY_MIN = 5.0
+MQTT_RETRY_MAX = 60.0
 
 
 class ControlNotApplied(RuntimeError):
@@ -52,14 +55,14 @@ class ControlService:
     """MQTT control link + cached device state for every camera."""
 
     def __init__(self, settings: Settings, stations: list[Station],
-                 cameras: list[Camera], cloud=None):
+                 cameras: list[Camera], cloud: BaseusCloud | None = None):
         self.settings = settings
         self.cloud = cloud
         self.stations = {s.sn: s for s in stations}
         self.cameras = {c.slug: c for c in cameras}
         self.client: BaseusMqtt | None = None
-        self.link = "connecting"
-        self.last_error: str | None = None
+        self._connect_task: asyncio.Task[None] | None = None
+        self._setup_error: str | None = None
         self._device_state: dict[str, dict] = {}
         self._last_seen: dict[str, float] = {}
         self._pending: dict[int, asyncio.Future] = {}
@@ -84,44 +87,47 @@ class ControlService:
             for key, value in (cam.info or {}).items():
                 state.setdefault(key, value)
 
-    async def start(self) -> None:
-        """Fetch the broker endpoint and connect. Failures are reported, not fatal."""
-        try:
-            params: MqttParams = await asyncio.to_thread(self._fetch_params)
-        except Exception as err:  # noqa: BLE001 - the app keeps serving video
-            self.link = "error"
-            self.last_error = f"mqtt parameters: {err}"
-            log.warning("control link unavailable: %s", err)
-            return
-        self.client = BaseusMqtt(params, loop=asyncio.get_running_loop(),
-                                 on_message=self._on_message)
-        self.client.start()
-        if not await asyncio.to_thread(self.client.wait_connected):
-            self.link = "error"
-            self.last_error = f"cannot connect to {params.url}"
-            log.warning("control link unavailable: %s", self.last_error)
-            return
-        self.link = "connected"
-        self.last_error = None
-        log.info("control link up via %s", params.url)
+    def start(self) -> None:
+        """Set up MQTT in the background so it cannot delay the local API."""
+        self._connect_task = asyncio.create_task(self._connect(), name="baseus-mqtt-setup")
+
+    async def _connect(self) -> None:
+        delay = MQTT_RETRY_MIN
+        while True:
+            try:
+                params = await asyncio.to_thread(self._fetch_params)
+            except (CloudError, MqttError, OSError, ValueError) as err:
+                self._setup_error = f"MQTT settings unavailable: {err}"
+                log.warning("%s; retrying in %gs", self._setup_error, delay)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, MQTT_RETRY_MAX)
+            else:
+                # Paho owns broker reconnects once we have the settings.
+                self.client = BaseusMqtt(
+                    params, loop=asyncio.get_running_loop(), on_message=self._on_message,
+                )
+                self.client.start()
+                self._setup_error = None
+                return
 
     def _fetch_params(self) -> MqttParams:
-        from .cloud import BaseusCloud
-
-        cloud = self.cloud
-        if cloud is None:
-            cloud = BaseusCloud(self.settings.account, self.settings.password,
-                                self.settings.region, self.settings.country_code)
-        if not cloud.token:
-            cloud.login()
-        return fetch_params(cloud)
+        if self.cloud is None:
+            self.cloud = BaseusCloud(
+                self.settings.account, self.settings.password, self.settings.region,
+                self.settings.country_code, session_path=self.settings.data_dir / SESSION_FILE,
+            )
+        return fetch_params(self.cloud)
 
     async def stop(self) -> None:
-        if self.client is not None:
-            await asyncio.to_thread(self.client.stop)
-            self.client = None
-        self.link = "error"
-        self.last_error = "stopped"
+        if self._connect_task is not None:
+            self._connect_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._connect_task
+            self._connect_task = None
+        client, self.client = self.client, None
+        self._setup_error = "stopped"
+        if client is not None:
+            await asyncio.to_thread(client.stop)
 
     # --- state ---
     def device_state(self, camera: Camera) -> dict:
@@ -140,7 +146,11 @@ class ControlService:
         return out
 
     def state(self) -> dict:
-        return {"control_session": self.link, "last_error": self.last_error}
+        client = self.client
+        if client is not None and client.connected.is_set():
+            return {"control_session": "connected", "last_error": None}
+        error = client.last_error if client is not None else self._setup_error
+        return {"control_session": "error" if error else "connecting", "last_error": error}
 
     # --- incoming ---
     def _on_message(self, body: dict) -> None:
@@ -330,10 +340,11 @@ class ControlService:
             self._events.pop(camera.camera_sn, None)
 
     def _require_client(self) -> BaseusMqtt:
-        if self.client is None or not self.client.connected.is_set():
-            raise ControlUnavailable(
-                self.last_error or "not connected to the Baseus MQTT broker")
-        return self.client
+        client = self.client
+        if client is None or not client.connected.is_set():
+            error = client.last_error if client is not None else self._setup_error
+            raise ControlUnavailable(error or "not connected to the Baseus MQTT broker")
+        return client
 
 
 __all__ = ["ControlNotApplied", "ControlService", "ControlUnavailable", "MqttError"]

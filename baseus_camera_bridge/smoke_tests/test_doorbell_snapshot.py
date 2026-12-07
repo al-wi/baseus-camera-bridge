@@ -23,9 +23,11 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.entity_platform import EntityPlatform, current_platform
 from homeassistant.helpers.script import Script, async_validate_actions_config
 
-from baseus_bridge.api import build_app
+from baseus_bridge.api import RUNTIME_KEY, Runtime, build_app
 from baseus_bridge.cloud import Camera
+from baseus_bridge.control import ControlService
 from baseus_bridge.mediamtx import render
+from baseus_bridge.mqtt import MqttError
 
 SLUG = "front-door"
 ENTITY_ID = "camera.front_door"
@@ -44,7 +46,8 @@ async def bridge(tmp_path, aiohttp_server):
         p2p_password="", channel=0, camera_sn="CAM", station_sn=None,
         is_homebase_child=False,
     )]
-    runtime = SimpleNamespace(settings=settings, cameras=cameras, stations=[])
+    control = ControlService(settings, [], cameras)
+    runtime = Runtime(settings, "smoke", cameras, [], control, None)
     yield settings, await aiohttp_server(build_app(runtime))
 
 
@@ -171,18 +174,32 @@ async def synthetic_stream(tmp_path, settings):
                 await process.wait()
 
 
-async def test_doorbell_captures_fresh_images_on_cold_and_warm_streams(
-    tmp_path, bridge, home_assistant, doorbell,
+async def test_doorbell_captures_fresh_images_on_cold_and_warm_streams_without_mqtt(
+    tmp_path, bridge, home_assistant, doorbell, monkeypatch,
 ):
-    settings, _ = bridge
+    settings, server = bridge
+    control = server.app[RUNTIME_KEY].control
+    loop = asyncio.get_running_loop()
+    fetch_attempted = asyncio.Event()
+
+    def offline():
+        loop.call_soon_threadsafe(fetch_attempted.set)
+        raise MqttError("MQTT settings API is offline")
+
+    monkeypatch.setattr(control, "_fetch_params", offline)
     _, media = home_assistant
-    async with synthetic_stream(tmp_path, settings) as starts:
-        assert not starts.exists()
-        async with asyncio.timeout(10):
-            cold = await doorbell()
-        async with asyncio.timeout(10):
-            warm = await doorbell()
-        assert starts.read_text().splitlines() == ["start"]
+    control.start()
+    try:
+        await asyncio.wait_for(fetch_attempted.wait(), 2)
+        async with synthetic_stream(tmp_path, settings) as starts:
+            assert not starts.exists()
+            async with asyncio.timeout(10):
+                cold = await doorbell()
+                warm = await doorbell()
+            assert starts.read_text().splitlines() == ["start"]
+        assert control.state()["control_session"] == "error"
+    finally:
+        await control.stop()
 
     images = []
     for first, second in (cold, warm):

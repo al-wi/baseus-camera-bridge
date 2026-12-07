@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.3
+
+* Retry Baseus MQTT setup in the background when broker settings are temporarily
+  unavailable. Local live view does not wait for MQTT.
+* The HomeStation's **Control session** sensor follows the broker connection and
+  subscription, so it shows outages and recovery without a bridge restart.
+
 ## 0.4.2
 
 * The camera's **Siren on detection** switch is now named **Siren**. Existing
