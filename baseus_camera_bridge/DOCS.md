@@ -104,32 +104,35 @@ Consequences:
 
 ## One account, one session
 
-Baseus allows **one session per account**: logging in from anywhere ends the
-session everywhere else. That is why the phone app logged out while the app was
-running — every cloud refresh used to log in again.
+Baseus allows **one session per account**. If the bridge and the Baseus
+Security phone app use the same account, logging in on one can sign the
+other out.
 
-From 0.2.6 the app:
+### Use two accounts to avoid phone logouts
 
-* logs in **once** (first start, or when the stored token is rejected),
-* persists the account token to `/data/cloud_session.json` (mode 600) and reuses
-  it across restarts, cloud refreshes (now every 15 minutes) and the
-  `GetUserMQTTS` call,
-* backs off for 15 minutes when the token is rejected instead of logging in
-  again — so if the phone app takes the session, Home Assistant stops fighting
-  for it.
+1. Keep the **owner account** configured in Baseus Camera Bridge.
+2. In the Baseus Security app, use **Device Sharing** from the owner account
+   to invite a second Baseus account to your cameras. Do not remove or
+   re-pair the cameras.
+3. Sign in to the phone app with the **second account** and accept the
+   invitation. No bridge or Home Assistant credentials need to change.
 
-Live view and the control link do not need the token once they are up: video is
-local P2P, and the MQTT broker session is independent of the HTTP token. What
-needs a valid token is only reading the device list and fetching MQTT
-parameters, so a taken-over session shows up as stale cloud telemetry, not as
-broken cameras or controls.
+The bridge stays on the owner account and the phone uses a separate session.
+Logging in as the owner to send the invitation may briefly interrupt the
+bridge's cloud session. Once the phone switches accounts, the bridge can
+sign back in without signing the phone out. Shared users may have fewer
+permissions than the owner.
 
-Trade-off to be aware of: whoever logs in last owns the session. Expect the
-phone to be logged out once after the first start of this version, and again
-after the app re-logs in (at most once per 15 minutes of rejected tokens). If you
-want the phone to win, just log in there — Home Assistant backs off and keeps
-serving video and controls. Delete `/data/cloud_session.json` to force a fresh
-login.
+### How the bridge reuses its session
+
+The bridge saves its cloud token in `/data/cloud_session.json` (mode 600)
+and reuses it across restarts, device-list refreshes, and MQTT setup. If
+the cloud rejects it, the bridge can log in again. The retry cooldown limits
+repeated logins but cannot prevent sign-outs when both clients share an account.
+
+Live view and an established MQTT control connection can keep working when
+the cloud session is lost. Refreshing the device list and fetching MQTT
+connection parameters still need a valid session.
 
 ## Debugging
 

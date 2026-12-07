@@ -48,6 +48,10 @@ while live view stays fully local.
    password (region `AUTO` is fine), and start the app.
 4. The log prints one `rtsp://<ip>:8554/<slug>` line per camera.
 
+If the Baseus phone app signs out, [share the cameras with a separate phone
+account](baseus_camera_bridge/DOCS.md#use-two-accounts-to-avoid-phone-logouts)
+so the bridge can keep using the owner account.
+
 Ports used: `8554/tcp` (RTSP), `8888/tcp` (HLS), `8889/tcp` + `8189/udp`
 (WebRTC), `8780/tcp` (local API).
 
@@ -63,62 +67,64 @@ If discovery does not appear, set the app option `api_token` to a value of your
 choice, restart the app, and add the integration manually with host
 `127.0.0.1`, port `8780` and that token.
 
-## Automation example: arm cameras from a door lock
+## Automation example: control motion detection from a door lock
 
 In Home Assistant, create an automation, choose **Edit in YAML**, and paste
-the configuration below. Replace `lock.front_door` and the Baseus security-mode
-entity with your own entity IDs. For multiple security-mode panels, list
-the same panels under both actions.
+the configuration below. Replace `lock.front_door` and the switches in
+`motion_switches` with your own entity IDs. Select each camera's **Motion
+Detection** switch, not its camera power switch.
 
 ```yaml
-alias: 'Cameras: Set security mode from front door lock'
+alias: 'Cameras: Set motion detection from front door lock'
 triggers:
   - trigger: state
     entity_id: lock.front_door
-    to: locked
-    id: locked
-  - trigger: state
-    entity_id: lock.front_door
-    to: unlocked
-    id: unlocked
+    to:
+      - locked
+      - unlocked
 actions:
+  - variables:
+      motion_switches:
+        - switch.front_door_motion_detection
+        - switch.backyard_motion_detection
+
   - choose:
       - conditions:
-          - condition: trigger
-            id: locked
+          - condition: state
+            entity_id: lock.front_door
+            state: locked
         sequence:
-          - action: alarm_control_panel.alarm_arm_away
+          - action: switch.turn_on
             target:
-              entity_id:
-                - alarm_control_panel.baseus_security_mode
+              entity_id: "{{ motion_switches }}"
       - conditions:
-          - condition: trigger
-            id: unlocked
+          - condition: state
+            entity_id: lock.front_door
+            state: unlocked
         sequence:
-          - action: alarm_control_panel.alarm_disarm
+          - action: switch.turn_off
             target:
-              entity_id:
-                - alarm_control_panel.baseus_security_mode
+              entity_id: "{{ motion_switches }}"
 mode: restart
 ```
 
-Only transitions to `locked` or `unlocked` run the automation; an unknown
-or unavailable lock leaves the security mode unchanged. Unlocking disarms
-the cameras without powering them off. Locking arms them even if someone is
-still home.
+Locking enables motion detection; unlocking disables it without turning the
+cameras off. This can stop motion-triggered recordings as well as alerts.
+Other lock states leave motion detection unchanged. Use this automation in
+place of a lock-to-security-mode automation if you want to control detection
+directly.
 
 ## Automation example: send a motion snapshot to your phone
 
 Paste this into **Edit in YAML** for a new automation. Replace the motion
-event, security-mode panel, and last-motion image entities with your own,
-and choose your Home Assistant Companion App `notify.mobile_app_*` action.
+event, lock, and last-motion image entities with your own, and choose your
+Home Assistant Companion App `notify.mobile_app_*` action.
 Set both dashboard paths to a view in your Home Assistant, or remove them
 if you do not want the notification to open a dashboard.
 
 The automation ignores motion events that are 60 seconds old or older and
-only notifies while the panel is in Home mode. If you use the door-lock
-automation above, change `armed_home` to `armed_away` to notify while the
-door is locked.
+only notifies while the door is locked. Remove the lock condition if you want
+notifications regardless of lock state.
 
 ```yaml
 alias: 'Camera: Motion notification'
@@ -135,8 +141,8 @@ conditions:
       {% set at = trigger.to_state.attributes.get('at') | as_datetime(default=none) %}
       {{ at is not none and (now() - at).total_seconds() < 60 }}
   - condition: state
-    entity_id: alarm_control_panel.baseus_security_mode
-    state: armed_home
+    entity_id: lock.front_door
+    state: locked
 actions:
   - action: notify.mobile_app_your_phone
     data:
