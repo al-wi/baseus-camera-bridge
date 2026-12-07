@@ -1,5 +1,5 @@
 name: Baseus Camera Bridge
-version: "0.4.3"
+version: "0.4.4"
 slug: baseus_camera_bridge
 description: Live view and controls for Baseus Security cameras (RTSP/WebRTC/HLS + local API)
 url: https://github.com/al-wi/baseus-camera-bridge/tree/main/baseus_camera_bridge

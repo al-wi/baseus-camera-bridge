@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.4
+
+* Replace the sample app icon and logo with original Camera Bridge artwork.
+  The integration also ships matching artwork for Home Assistant and the
+  Marketplace.
+
 ## 0.4.3
 
 * Retry Baseus MQTT setup in the background when broker settings are temporarily
