@@ -39,9 +39,20 @@ Everything below was established two ways:
 * Login is command 1 with `auth = md5(sn:random:p2p_password)`.
 * Live view on a HomeStation child: command 390 (select the channel), then
   command 2 (open video); `streamType` 0 = HD, 1 = SD.
-* Keep-alives, all required (see the app's README): PPPP `P2PAlive` every 2 s,
-  XM heartbeat command 2001 every 3 s, and DRW ACKs sent straight from the
-  socket callback.
+
+The bridge uses the following measures to keep live view running:
+
+* Send XM heartbeat command 2001 every 3 s. Without it, the HomeStation
+  closes live view after about 120 s.
+* Send PPPP `P2PAlive` every 2 s instead of every 10 s.
+* Send DRW ACKs from the socket callback so they do not wait for video
+  reassembly or decryption.
+* Use `DrwReorder` to handle retransmissions and out-of-order packets before
+  reassembly.
+* Use `FrameWriter` to write on a separate thread. If its queue fills, it
+  drops frames and resumes at the next keyframe instead of blocking the event
+  loop.
+* Pass `-use_wallclock_as_timestamps 1` and `-fflags +genpts` to FFmpeg.
 
 ### 1.3 MQTT (controls)
 

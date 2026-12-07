@@ -1,71 +1,70 @@
 # Baseus Camera Bridge
 
-Home Assistant **app** + companion **integration** for Baseus Security cameras
-(N1 Plus behind an H1 HomeStation, and standalone Baseus cameras).
+Watch and control Baseus Security cameras from Home Assistant. The bridge app
+provides local live video over RTSP, WebRTC, and HLS. The Home Assistant
+integration adds camera entities, motion events, sensors, and controls such as
+the camera power and motion detection switches.
 
-The app talks to the HomeStation/camera over the local P2P protocol, decrypts
-the live stream, and republishes it as **RTSP / WebRTC / HLS** through MediaMTX.
-It also runs a small local HTTP API that exposes the device controls the Baseus
-app itself uses (security mode, camera on/off, motion detection, motion
-sensitivity, status LED, night vision, siren, spotlight, spotlight
-brightness, speaker volume).
+Live video stays on your local network. Camera discovery and device controls
+use the Baseus cloud.
 
-The integration turns all of that into native Home Assistant entities and is
-auto-discovered by Supervisor.
+## Compatibility
 
-## What it is
-
-| Piece | What it does |
-|---|---|
-| `baseus_camera_bridge/` | Home Assistant app (Supervisor). Cloud discovery, P2P bridge, MediaMTX, local control API on port 8780. |
-| `custom_components/baseus_camera_bridge/` | HACS integration. Cameras, battery/Wi-Fi/firmware sensors, connectivity, and the control entities. |
-| `docs/PROTOCOL.md` | The verified device protocol and control catalog (message shapes, values, evidence). |
-
-Live view fixes over earlier bridges:
-
-* XM heartbeat (cmd 2001) every 3 s — without it the HomeStation ends live view
-  after ~120 s.
-* PPPP `ALIVE` every 2 s instead of 10 s.
-* DRW ACKs sent straight from the socket callback, so they never queue behind
-  reassembly/decryption.
-* `DrwReorder` repairs retransmits/reordering before reassembly.
-* `FrameWriter` drops to the next keyframe instead of blocking the event loop.
-* `-use_wallclock_as_timestamps 1` + `-fflags +genpts` for ffmpeg.
-
-Controls — security mode, camera on/off, motion detection, motion sensitivity,
-status light, night vision, the alarm voice and the spotlight — go over **Baseus's MQTT broker**,
-which is the transport the Baseus app itself uses; the local P2P write commands
-are acknowledged and then ignored by the HomeStation (measured, see
-[docs/PROTOCOL.md](docs/PROTOCOL.md)). Controls therefore need the Baseus cloud,
-while live view stays fully local.
+- **Cameras:** Tested with N1 Plus cameras connected to an H1 HomeStation. The
+  bridge also handles standalone Baseus cameras, but not every model is verified.
+- **Home Assistant:** The bridge app requires Supervisor and runs on 64-bit ARM
+  (`aarch64`) or x86 (`amd64`). The integration requires Home Assistant
+  2025.6.0 or later and is installed through HACS.
+- **Account:** You need a Baseus Security account with access to the cameras.
 
 ## Install the app
 
-1. Settings → Apps → App store → ⋮ → Repositories → add
-   `https://github.com/al-wi/baseus-camera-bridge`.
+1. In Home Assistant, go to **Settings → Apps → App store → ⋮ → Repositories**.
+   Add `https://github.com/al-wi/baseus-camera-bridge`.
 2. Install **Baseus Camera Bridge**.
-3. Open the app's **Configuration** tab, enter your Baseus account e-mail and
-   password (region `AUTO` is fine), and start the app.
-4. The log prints one `rtsp://<ip>:8554/<slug>` line per camera.
+3. Open its **Configuration** tab. Enter your Baseus account email and
+   password. Leave the region on `AUTO` unless you need to select it manually.
+4. Start the app.
 
 If the Baseus phone app signs out, [share the cameras with a separate phone
 account](baseus_camera_bridge/DOCS.md#use-two-accounts-to-avoid-phone-logouts)
 so the bridge can keep using the owner account.
 
-Ports used: `8554/tcp` (RTSP), `8888/tcp` (HLS), `8889/tcp` + `8189/udp`
-(WebRTC), `8780/tcp` (local API).
+See the [app guide](baseus_camera_bridge/DOCS.md) for configuration options,
+ports, and troubleshooting.
 
 ## Install the integration
 
-1. HACS → ⋮ → Custom repositories → add
-   `https://github.com/al-wi/baseus-camera-bridge`, type **Integration**.
+1. In **HACS → ⋮ → Custom repositories**, add
+   `https://github.com/al-wi/baseus-camera-bridge` as an **Integration**.
 2. Install **Baseus Camera Bridge**, then restart Home Assistant.
-3. Settings → Devices & services → the discovered **Baseus Camera Bridge**
-   entry appears automatically. Accept it.
+3. Go to **Settings → Devices & services** and add the discovered
+   **Baseus Camera Bridge** integration.
 
-If discovery does not appear, set the app option `api_token` to a value of your
-choice, restart the app, and add the integration manually with host
-`127.0.0.1`, port `8780` and that token.
+If Home Assistant does not discover the integration, set `api_token` in the
+app's configuration and restart the app. Add the integration manually with
+host `127.0.0.1`, port `8780`, and the same token.
+
+## Check that it works
+
+1. Open the bridge app's **Log** tab. Look for an `rtsp://<ip>:8554/<slug>`
+   line for each camera.
+2. In **Settings → Devices & services**, open a camera device under
+   **Baseus Camera Bridge**. Open its camera entity and check that live video
+   starts. An idle camera may take a moment to start streaming.
+
+If a camera is missing or the stream does not start, see the
+[app's debugging guide](baseus_camera_bridge/DOCS.md#debugging). For transport
+details and the list of verified controls, see the
+[protocol reference](docs/PROTOCOL.md).
+
+## Automation examples
+
+- [Control motion detection from a door lock](#automation-example-control-motion-detection-from-a-door-lock)
+- [Send a motion snapshot to your phone](#automation-example-send-a-motion-snapshot-to-your-phone)
+- [Send a live snapshot when the doorbell rings](#automation-example-send-a-live-snapshot-when-the-doorbell-rings)
+  - [Notify immediately, then add the snapshot](#advanced-notify-immediately-then-add-the-snapshot)
+  - [Automatically delete old doorbell snapshots](#automatically-delete-old-doorbell-snapshots)
 
 ## Automation example: control motion detection from a door lock
 
@@ -332,7 +331,7 @@ working.
 
 ## Credits
 
-Protocol work stands on the shoulders of
+Protocol work builds on
 [pickeld/baseus-cam-bridge](https://github.com/pickeld/baseus-cam-bridge) and
 [pickeld/baseus-home-assistant](https://github.com/pickeld/baseus-home-assistant)
 (MIT), the timeout fixes from
